@@ -8,6 +8,7 @@
     {
       "description": "Aplica no documento aberto as edições de texto enviadas pelo buffbuff.",
       "url": "index.html",
+      "type": "window",
       "isViewer": false,
       "isSystem": false,
       "isVisual": true,

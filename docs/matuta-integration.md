@@ -64,11 +64,14 @@ O plugin continua usando o HTTP nessa porta; o Matuta pode falar direto com o
 const session = buffbuff.store.create({
   filePath,              // identifica a sessão (idempotente por arquivo+editor)
   editor: 'onlyoffice',
-  title: path.basename(filePath)
+  title: path.basename(filePath) // é o que o plugin usa para casar sozinho
 });
 ```
 
-Chamar de novo para o mesmo `filePath` devolve a mesma sessão.
+Chamar de novo para o mesmo `filePath` devolve a mesma sessão. O plugin lê o
+`documentTitle` do ONLYOFFICE e casa com `title` ou com o nome do `filePath`;
+se houver só uma sessão, conecta nela. Use o basename em `title` para o caso
+de haver mais de um documento aberto.
 
 ## 2. Depois de editar, sincronizar
 

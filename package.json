@@ -30,6 +30,7 @@
     "test": "node --test test/*.test.js",
     "demo": "node examples/demo.js",
     "embed": "node examples/embed.js",
-    "plugin:pack": "sh scripts/pack-plugin.sh"
+    "plugin:pack": "sh scripts/pack-plugin.sh",
+    "plugin:install": "sh scripts/install-plugin.sh"
   }
 }

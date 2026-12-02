@@ -66,9 +66,11 @@ ln -s /caminho/para/buffbuff/plugin \
 ```
 
 Depois de copiar/criar o link, reinicie o ONLYOFFICE. O plugin aparece em
-**Plugins**. Abra-o, escolha a sessão e clique em **Conectar**. Na primeira
-conexão ele lê o texto do documento e manda para a ponte; a partir daí as
-sincronizações aparecem no painel e são aplicadas em ~1 s.
+**Plugins**. Abra-o: ele conecta sozinho à sessão do documento (pelo nome do
+arquivo; se só existe uma sessão, usa ela). Se houver mais de uma sessão com o
+mesmo nome, escolha e clique em **Conectar**. Na primeira conexão ele lê o
+texto do documento e manda para a ponte; a partir daí as sincronizações
+aparecem no painel e são aplicadas em ~1 s.
 
 ## Instalação no ONLYOFFICE Docs (servidor)
 

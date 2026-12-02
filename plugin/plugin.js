@@ -19,7 +19,10 @@
     heartbeatTimer: null,
     backoff: 0,
     hasBaseline: false,
-    applied: new Set()
+    applied: new Set(),
+    autoTimer: null,
+    autoConnecting: false,
+    bridgeOffline: false
   };
 
   const statusEl = document.getElementById('status');
@@ -74,11 +77,56 @@
 
   // ---------------------------------------------------------------- sessões
 
-  async function loadSessions() {
+  function documentTitle() {
+    return String(Asc?.plugin?.info?.documentTitle || '').trim();
+  }
+
+  function normalizeName(value) {
+    return String(value || '').trim().toLowerCase();
+  }
+
+  function baseName(value) {
+    const text = String(value || '');
+    const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+    return cut >= 0 ? text.slice(cut + 1) : text;
+  }
+
+  // Escolhe a sessão deste documento: nome do arquivo primeiro; se só existe
+  // uma sessão, ela é a candidata óbvia.
+  function matchSession(sessions) {
+    if (!sessions.length) return null;
+    if (sessions.length === 1) return sessions[0];
+
+    const title = normalizeName(documentTitle());
+    const titleBase = normalizeName(baseName(documentTitle()));
+    if (!title && !titleBase) return null;
+
+    const matches = sessions.filter((session) => {
+      const names = [
+        normalizeName(session.title),
+        normalizeName(baseName(session.title)),
+        normalizeName(baseName(session.filePath))
+      ];
+      return names.includes(title) || names.includes(titleBase);
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function scheduleAutoRefresh(delay = 2500) {
+    if (state.connected || state.autoTimer || state.autoConnecting) return;
+    state.autoTimer = setTimeout(() => {
+      state.autoTimer = null;
+      if (state.connected) return;
+      loadSessions({ auto: true }).catch(() => {});
+    }, delay);
+  }
+
+  async function loadSessions({ auto = true } = {}) {
     try {
       const data = await api('/v1/sessions');
       const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
       const previous = sessionEl?.value;
+      state.bridgeOffline = false;
 
       if (sessionEl) {
         sessionEl.innerHTML = '';
@@ -100,14 +148,32 @@
       const current = sessions.find((session) => session.id === state.sessionId);
       if (current) renderSession(current);
 
+      if (state.connected) return;
+
       if (!sessions.length) {
-        setStatus('Nenhuma sessão. Crie uma sessão no Matuta para este documento.', true);
-      } else if (!state.connected) {
-        setStatus(`${sessions.length} sessão(ões) encontrada(s). Escolha e conecte.`, true);
+        setStatus('Aguardando o Matuta criar a sessão deste documento…', true);
+        scheduleAutoRefresh();
+        return;
       }
+
+      const match = auto && !state.autoConnecting ? matchSession(sessions) : null;
+      if (match) {
+        if (sessionEl) sessionEl.value = match.id;
+        setStatus(`Conectando automaticamente a ${match.title || match.filePath}…`, true);
+        connect(match.id, { auto: true }).catch((error) => log(error.message));
+        return;
+      }
+
+      setStatus(
+        `${sessions.length} sessão(ões) encontrada(s). Escolha a deste documento e conecte.`,
+        true
+      );
     } catch (error) {
-      setStatus('Ponte do buffbuff não encontrada em 127.0.0.1:47123. Abra o Matuta.', false);
-      log(error.message);
+      const wasOffline = state.bridgeOffline;
+      state.bridgeOffline = true;
+      setStatus('Aguardando a ponte do Matuta em 127.0.0.1:47123…', false);
+      if (!wasOffline) log(error.message);
+      if (auto) scheduleAutoRefresh();
     }
   }
 
@@ -203,8 +269,8 @@
 
   // ---------------------------------------------------------------- conexão
 
-  async function connect() {
-    const sessionId = sessionEl?.value;
+  async function connect(sessionIdArg, { auto = false } = {}) {
+    const sessionId = sessionIdArg || sessionEl?.value;
     if (!sessionId) {
       setStatus('Escolha uma sessão antes de conectar.', false);
       return;
@@ -213,9 +279,11 @@
       setStatus('core.js não carregou; reinstale o plugin.', false);
       return;
     }
+    if (state.connected && auto) return;
 
     disconnect({ silent: true });
-    connectEl.disabled = true;
+    state.autoConnecting = true;
+    if (connectEl) connectEl.disabled = true;
     state.sessionId = sessionId;
     state.hasBaseline = false;
 
@@ -232,28 +300,41 @@
       const data = await api(`/v1/sessions/${sessionId}/plugin`, {
         method: 'POST',
         body: JSON.stringify({
-          documentTitle: Asc?.plugin?.info?.editorType || 'documento',
+          documentTitle: documentTitle() || Asc?.plugin?.info?.editorType || 'documento',
           paragraphs
         })
       });
 
+      clearTimeout(state.autoTimer);
+      state.autoTimer = null;
       state.connected = true;
       state.backoff = 0;
-      setStatus(`Conectado à sessão ${sessionId.slice(0, 8)}…`, true);
+      state.autoConnecting = false;
+      if (connectEl) connectEl.textContent = 'Reconectar';
+      setStatus(
+        `${auto ? 'Conectado automaticamente' : 'Conectado'} · sessão ${sessionId.slice(0, 8)}…`,
+        true
+      );
       log(
-        paragraphs
-          ? `Conectado. Documento lido: ${paragraphs.length} parágrafo(s).`
-          : 'Conectado. Aguardando conseguir ler o documento.'
+        `${auto ? 'Conectado automaticamente' : 'Conectado'} à sessão ${sessionId.slice(0, 8)}` +
+          (paragraphs ? ` · ${paragraphs.length} parágrafo(s) lido(s).` : '.')
       );
       renderSession(data?.session);
       startHeartbeat();
       schedulePoll(0);
     } catch (error) {
       state.connected = false;
-      setStatus(`Não conectou: ${error.message}`, false);
+      state.autoConnecting = false;
+      if (connectEl) connectEl.textContent = 'Conectar';
+      setStatus(
+        auto ? 'Aguardando o Matuta para conectar…' : `Não conectou: ${error.message}`,
+        false
+      );
       log(error.message);
+      if (auto) scheduleAutoRefresh(3000);
     } finally {
-      connectEl.disabled = false;
+      state.autoConnecting = false;
+      if (connectEl) connectEl.disabled = false;
     }
   }
 
@@ -285,8 +366,14 @@
       state.backoff = 0;
       if (data?.edit) await apply(data.edit);
     } catch (error) {
-      if (error.code === 'SESSION_NOT_FOUND' || error.code === 'EDITOR_UNSUPPORTED') {
-        setStatus('Sessão encerrada. Reconecte pelo Matuta.', false);
+      if (error.code === 'SESSION_NOT_FOUND') {
+        setStatus('Sessão encerrada. Aguardando o Matuta criar outra…', false);
+        disconnect({ silent: true });
+        scheduleAutoRefresh(2000);
+        return;
+      }
+      if (error.code === 'EDITOR_UNSUPPORTED') {
+        setStatus('Esta sessão não é de um editor ao vivo.', false);
         disconnect({ silent: true });
         return;
       }
@@ -417,13 +504,15 @@
   // ------------------------------------------------------------------- boot
 
   connectEl?.addEventListener('click', () => connect().catch((error) => log(error.message)));
-  refreshEl?.addEventListener('click', () => loadSessions().catch((error) => log(error.message)));
+  refreshEl?.addEventListener('click', () =>
+    loadSessions({ auto: true }).catch((error) => log(error.message))
+  );
 
   loadAppliedIds();
 
   Asc.plugin.init = () => {
-    log('Plugin iniciado.');
-    loadSessions().catch((error) => log(error.message));
+    log(`Plugin iniciado${documentTitle() ? ` · ${documentTitle()}` : ''}.`);
+    loadSessions({ auto: true }).catch((error) => log(error.message));
   };
 
   Asc.plugin.button = () => {

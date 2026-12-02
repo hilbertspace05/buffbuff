@@ -230,9 +230,9 @@ confere antes de aplicar e aborta com `CONFLICT` se o texto não bater.
   trechos que ele manda (o conflito é recalculado, mas a intenção é essa).
 - O plugin do ONLYOFFICE **não existe para os apps móveis nativos**.
 - A fila é em memória: fechar o Matuta perde as edições pendentes.
-- O casamento entre a sessão do Matuta e o documento aberto no ONLYOFFICE é
-  manual (o usuário escolhe a sessão no painel). O próximo passo é um código
-  curto de sessão.
+- O casamento entre a sessão do Matuta e o documento aberto é automático pelo
+  nome do documento (ou pela única sessão). Se houver duas sessões com o mesmo
+  nome, ainda é preciso escolher no painel; o próximo passo é um código curto.
 - `callCommand` tem timeout de 8 s. Se o editor estiver muito lento, a edição
   pode ser confirmada como falha e aplicada depois; a dedupe por `edit.id`
   evita aplicar duas vezes quando ela for reentregue.

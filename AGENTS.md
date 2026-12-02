@@ -122,9 +122,9 @@ texto que o plugin reportou e gera as operações sozinho.
    perde negrito/itálico inline. Evoluir `diff.js`/`core.js` para operar em
    runs ou em trechos do parágrafo.
 3. **Tabelas e cabeçalhos/rodapés:** o sync cobre só parágrafos de corpo.
-4. **Casamento de sessão:** hoje o plugin lista as sessões e o usuário escolhe.
-   Melhor: o Matuta cria a sessão com um `code` curto e o plugin pede esse
-   código; ou o plugin lê o caminho do documento por uma API do ONLYOFFICE.
+4. **Casamento de sessão:** o plugin já casa pelo `documentTitle`/basename ou
+   pela única sessão. Falta um código curto para desempatar duas sessões com o
+   mesmo nome; ou ler o caminho do documento por uma API do ONLYOFFICE.
 5. **Autenticação local:** token por sessão (`x-buffbuff-token`) e CORS restrito.
 6. **Persistência da fila:** sobreviver a reinício do Matuta.
 7. **Fallback no cliente:** mapear `EDITOR_UNSUPPORTED`, `EDITOR_LOCKED` e
