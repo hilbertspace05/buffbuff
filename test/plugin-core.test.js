@@ -6,15 +6,28 @@ import { createOffice, appendTable, docTexts } from './helpers/fake-office.js';
 
 const CORE_SOURCE = readFileSync(new URL('../plugin/core.js', import.meta.url), 'utf8');
 
-function apply(office, edit) {
+function loadCore(office) {
   const sandbox = {
     Api: office.Api,
-    Asc: { scope: { buffbuffEdit: edit } },
+    Asc: { scope: {} },
     console
   };
   vm.createContext(sandbox);
   vm.runInContext(CORE_SOURCE, sandbox);
+  return sandbox;
+}
+
+function apply(office, edit) {
+  const sandbox = loadCore(office);
+  sandbox.Asc.scope.buffbuffEdit = edit;
   return sandbox.BuffbuffCore.officeApplyCommand();
+}
+
+// O callCommand serializa só o corpo da função; no contexto do editor não
+// existem funções do plugin. Estes testes executam a função isolada, sem o
+// resto do core, exatamente como o ONLYOFFICE faz.
+function runIsolated(fn, sandbox) {
+  return vm.runInNewContext(`(${fn.toString()})()`, sandbox);
 }
 
 test('troca o texto do parágrafo e devolve o estado final', () => {
@@ -156,11 +169,37 @@ test('ignora elementos que não são parágrafo ao indexar', () => {
 
 test('officeReadCommand devolve o texto com quebras normalizadas', () => {
   const office = createOffice(['linha 1\nlinha 2']);
-  const sandbox = { Api: office.Api, Asc: { scope: {} }, console };
-  vm.createContext(sandbox);
-  vm.runInContext(CORE_SOURCE, sandbox);
+  const core = loadCore(office).BuffbuffCore;
+  const result = core.officeReadCommand();
 
-  const result = sandbox.BuffbuffCore.officeReadCommand();
   assert.equal(result.ok, true);
   assert.deepEqual([...result.paragraphs], ['linha 1\nlinha 2']);
+});
+
+test('officeReadCommand funciona isolado como no callCommand', () => {
+  const office = createOffice(['linha', 'outra']);
+  const core = loadCore(office).BuffbuffCore;
+
+  const result = runIsolated(core.officeReadCommand, { Api: office.Api, console });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual([...result.paragraphs], ['linha', 'outra']);
+});
+
+test('officeApplyCommand funciona isolado como no callCommand', () => {
+  const office = createOffice(['a', 'b']);
+  const core = loadCore(office).BuffbuffCore;
+  const edit = {
+    baseCount: 2,
+    operations: [{ op: 'setParagraph', index: 1, expect: 'b', text: 'B' }]
+  };
+
+  const result = runIsolated(core.officeApplyCommand, {
+    Api: office.Api,
+    Asc: { scope: { buffbuffEdit: edit } },
+    console
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'B']);
 });

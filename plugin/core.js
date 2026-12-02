@@ -12,17 +12,16 @@
 (function (root) {
   'use strict';
 
-  // O GetText do ONLYOFFICE devolve o separador do parágrafo no fim. O .docx
-  // (e o daemon) não incluem esse separador, então ele precisa sair antes de
-  // comparar/diferenciar; senão todo parágrafo parece diferente para sempre.
-  function cleanParagraphText(value) {
-    var text = String(value == null ? '' : value).replace(/\r\n?/g, '\n');
-    if (text.slice(-1) === '\n') text = text.slice(0, -1);
-    return text;
-  }
-
   // Lê os parágrafos de nível de corpo do documento.
   function officeReadCommand() {
+    // Tem que ficar DENTRO da função: o callCommand serializa só este corpo e
+    // executa no contexto do editor, onde funções do plugin não existem.
+    function cleanParagraphText(value) {
+      var text = String(value == null ? '' : value).replace(/\r\n?/g, '\n');
+      if (text.slice(-1) === '\n') text = text.slice(0, -1);
+      return text;
+    }
+
     try {
       var doc = Api.GetDocument();
       var paragraphs = [];
