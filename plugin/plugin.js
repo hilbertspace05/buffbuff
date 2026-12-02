@@ -342,8 +342,10 @@
     state.connected = false;
     clearTimeout(state.pollTimer);
     clearInterval(state.heartbeatTimer);
+    clearTimeout(state.autoTimer);
     state.pollTimer = null;
     state.heartbeatTimer = null;
+    state.autoTimer = null;
     if (!silent) log('Desconectado.');
   }
 
@@ -510,8 +512,17 @@
 
   loadAppliedIds();
 
+  // Plugin de sistema: não tem janela. O init pode rodar antes de existir um
+  // documento; o pareamento começa quando o conteúdo do documento está pronto.
   Asc.plugin.init = () => {
-    log(`Plugin iniciado${documentTitle() ? ` · ${documentTitle()}` : ''}.`);
+    log('Plugin iniciado (sistema).');
+  };
+
+  Asc.plugin.event_onDocumentContentReady = () => {
+    log(`Documento pronto${documentTitle() ? ` · ${documentTitle()}` : ''}.`);
+    disconnect({ silent: true });
+    state.sessionId = null;
+    state.hasBaseline = false;
     loadSessions({ auto: true }).catch((error) => log(error.message));
   };
 

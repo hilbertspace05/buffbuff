@@ -2,23 +2,24 @@
   "name": "buffbuff",
   "guid": "asc.{02237390-6EB3-41F7-835F-2A89DC8928C2}",
   "baseUrl": "",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "minVersion": "7.0.0",
   "variations": [
     {
       "description": "Aplica no documento aberto as edições de texto enviadas pelo buffbuff.",
       "url": "index.html",
-      "type": "window",
+      "type": "system",
       "isViewer": false,
-      "isSystem": false,
-      "isVisual": true,
+      "isSystem": true,
+      "isVisual": false,
+      "isModal": false,
+      "isInsideMode": false,
       "icons": "icon.png",
       "EditorsSupport": ["word"],
       "initDataType": "none",
       "initData": "",
       "buttons": [],
-      "events": ["onClick"],
-      "size": [460, 360]
+      "events": ["onDocumentContentReady"]
     }
   ]
 }
