@@ -7,6 +7,7 @@ import { SessionStore } from './sessions.js';
 import { assertLiveEditor, listEditors, normalizeEditor } from './adapters.js';
 import { readDocxParagraphs } from './docx.js';
 import { BadRequestError, BuffbuffError } from './errors.js';
+import { VERSION } from './version.js';
 
 // O corpo pode trazer um .docx em base64, então é maior que o draft original.
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -95,7 +96,7 @@ async function paragraphsFromBody(body) {
   throw new BadRequestError('Envie "paragraphs", "contentBase64" ou "filePath".');
 }
 
-export function createServer({ store = new SessionStore(), version = '0.2.0' } = {}) {
+export function createServer({ store = new SessionStore(), version = VERSION } = {}) {
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') {

@@ -7,9 +7,10 @@
 Ponte local para **editar um documento que já está aberto no editor**, sem
 fechá-lo e sem brigar com o lock do arquivo.
 
-O nome vem da ideia de um “buffer de edições”: um daemon local guarda as
-operações e o plugin do ONLYOFFICE aplica no documento aberto, usando a API do
-próprio editor.
+O nome vem da ideia de um “buffer de edições”: o próprio Matuta inicia uma
+ponte local no seu processo e o plugin do ONLYOFFICE aplica as operações no
+documento aberto, usando a API do próprio editor. **Não há daemon separado.**
+`npm start` existe só para desenvolver/testar o plugin sem abrir o Matuta.
 
 ## O problema
 
@@ -23,9 +24,9 @@ genérica.** A edição precisa ser feita pelo próprio editor.
 
 | Editor | Como o buffbuff lida |
 |---|---|
-| **ONLYOFFICE Desktop** (Windows/macOS/Linux) | Plugin + daemon local. O plugin aplica as operações no documento aberto via `Asc.plugin`. |
+| **ONLYOFFICE Desktop** (Windows/macOS/Linux) | Plugin + ponte embutida no Matuta. O plugin aplica as operações no documento aberto via `Asc.plugin`. |
 | **ONLYOFFICE Docs** (servidor/web) | O mesmo plugin, instalado no servidor (`sdkjs-plugins`). |
-| **Word** | Sem API genérica. O daemon devolve `EDITOR_UNSUPPORTED` e o cliente cai no fallback (salvar cópia / “Salvar como”). Um adaptador COM pode existir no futuro, apenas para Windows. |
+| **Word** | Sem API genérica. A ponte devolve `EDITOR_UNSUPPORTED` e o cliente cai no fallback (salvar cópia / “Salvar como”). Um adaptador COM pode existir no futuro, apenas para Windows. |
 | **LibreOffice** | Fallback. Um adaptador UNO é possível, mas não cobre o ONLYOFFICE. |
 | **Outros** | Fallback. |
 | **Celular (iOS/Android)** | Os apps nativos do ONLYOFFICE existem, mas **não instalam plugins**. No celular, use o fallback (compartilhar/salvar cópia) ou o ONLYOFFICE Docs pelo navegador, com o plugin no servidor. |
@@ -40,7 +41,7 @@ funciona. O desenho é:
 Matuta edita o .docx com a biblioteca de docx
         │  POST /v1/sessions/:id/sync   { contentBase64 | paragraphs | filePath }
         ▼
-buffbuff daemon
+Matuta (main) — ponte embutida em src/bridge.js
         │  extrai os parágrafos do .docx (zip + XML, sem dependências)
         │  compara com o último texto que o plugin reportou
         │  gera operações mínimas (setParagraph/insertParagraph/deleteParagraph)
@@ -52,17 +53,17 @@ plugin do ONLYOFFICE (polling ~800 ms)
 documento aberto, atualizado ao vivo, em uma única chamada
         │  POST /ack { ok, result.paragraphs }
         ▼
-daemon atualiza a base e libera a próxima sincronização
+ponte atualiza a base e libera a próxima sincronização
 ```
 
 Três detalhes importantes:
 
-1. **Quem faz o diff é o daemon.** O Matuta só precisa entregar o estado novo
+1. **Quem faz o diff é a ponte.** O Matuta só precisa entregar o estado novo
    (o `.docx` em base64, um array de parágrafos ou uma cópia em disco). O
    cliente não precisa montar operações.
 2. **O texto do editor é a base.** Quando o plugin conecta ele reporta o texto
-   atual. Se o usuário mexeu no documento, o plugin detecta o conflito e o
-   daemon recalcula o diff a partir do estado real em vez de aplicar índices
+   atual. Se o usuário mexeu no documento, o plugin detecta o conflito e a
+   ponte recalcula o diff a partir do estado real em vez de aplicar índices
    velhos.
 3. **Não grave no arquivo aberto.** Mande bytes (`contentBase64`) ou um
    `.docx` separado. O `filePath` do `/sync` deve ser uma cópia, nunca o
@@ -76,13 +77,29 @@ operações prontas. É útil para coisas pontuais (`replace`, `append`).
 
 Requisitos: Node.js 22+ e ONLYOFFICE Desktop (ou Docs) para o caminho ao vivo.
 
-```sh
-npm start        # daemon em http://127.0.0.1:47123
-npm test         # testes
-npm run demo     # exemplo contra um daemon já rodando
+No Matuta (main do Electron, CommonJS), a ponte sobe junto com o app:
+
+```js
+const { startBridge } = require('buffbuff/embed');
+
+const bridge = await startBridge(); // 127.0.0.1:47123
+const session = bridge.store.create({ filePath, editor: 'onlyoffice', title });
+
+// depois de editar o .docx com a biblioteca:
+bridge.syncDocx(session.id, docxBytes);
 ```
 
-Crie uma sessão:
+O plugin só precisa que a porta `47123` esteja aberta. Para desenvolver o
+plugin sem abrir o Matuta, aí sim use o CLI:
+
+```sh
+npm start        # ponte em modo desenvolvimento
+npm test         # testes
+npm run demo     # exemplo contra a ponte rodando
+npm run embed    # exemplo de uso embutido (o jeito do Matuta)
+```
+
+Com a ponte rodando, crie uma sessão:
 
 ```sh
 curl -s -X POST http://127.0.0.1:47123/v1/sessions \
@@ -116,8 +133,8 @@ Resumo para o Desktop:
 
 - **Windows:** `%LOCALAPPDATA%\ONLYOFFICE\DesktopEditors\data\sdkjs-plugins\`
 - **macOS:** `~/Library/Application Support/asc.onlyoffice.ONLYOFFICE/data/sdkjs-plugins/`
-- **Linux:** `~/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/`
-- **Flatpak:** `~/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/`
+- **Linux:** `~/.local/share/onlyoffice/desktopeditors/data/sdkjs-plugins/` (em versões antigas, sem `data/`)
+- **Flatpak:** `~/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/data/sdkjs-plugins/`
 
 Copie a pasta `plugin/` para lá (ou crie um symlink) usando o GUID do
 `config.json` como nome da pasta. Depois abra o ONLYOFFICE, vá em **Plugins** e
@@ -169,7 +186,7 @@ Aceita uma das três formas:
 - Se outra sincronização chegar antes da anterior ser entregue, a mais nova
   substitui a antiga (o documento sempre converge para o último estado).
 - Se o plugin detectar que o documento mudou (`CONFLICT`), ele confirma com o
-  texto real e o daemon recalcula o diff automaticamente (até 2 retentativas).
+  texto real e a ponte recalcula o diff automaticamente (até 2 retentativas).
 
 ### Operações aceitas em `/edits`
 
@@ -187,11 +204,11 @@ confere antes de aplicar e aborta com `CONFLICT` se o texto não bater.
 
 ## Segurança (estado atual)
 
-- O daemon escuta em `127.0.0.1` por padrão.
+- A ponte escuta em `127.0.0.1:47123` e vive enquanto o Matuta estiver aberto.
 - **Ainda não há autenticação.** Qualquer processo local pode criar sessões e
   enfileirar edições. Antes de usar fora de um ambiente controlado, adicione um
   token por sessão.
-- O plugin é executado dentro do ONLYOFFICE e fala com o daemon por HTTP local.
+- O plugin é executado dentro do ONLYOFFICE e fala com a ponte por HTTP local.
   No ONLYOFFICE Docs servido por HTTPS, o navegador pode bloquear chamadas para
   `http://127.0.0.1` (mixed content); nesse caso, o plugin precisa de um
   endpoint HTTPS ou de um proxy local.
@@ -212,7 +229,7 @@ confere antes de aplicar e aborta com `CONFLICT` se o texto não bater.
   documento e o Matuta sincronizar em seguida, o texto do Matuta vence os
   trechos que ele manda (o conflito é recalculado, mas a intenção é essa).
 - O plugin do ONLYOFFICE **não existe para os apps móveis nativos**.
-- A fila é em memória: reiniciar o daemon perde as edições pendentes.
+- A fila é em memória: fechar o Matuta perde as edições pendentes.
 - O casamento entre a sessão do Matuta e o documento aberto no ONLYOFFICE é
   manual (o usuário escolhe a sessão no painel). O próximo passo é um código
   curto de sessão.
@@ -229,6 +246,10 @@ confere antes de aplicar e aborta com `CONFLICT` se o texto não bater.
 
 ```
 src/
+  index.js        entrada da biblioteca
+  bridge.js       startBridge(): sobe a ponte no processo do Matuta
+  embed.cjs       atalho CommonJS para o main do Electron
+  cli.js          só desenvolvimento (`npm start`)
   server.js       API HTTP
   sessions.js     sessões, fila, base de texto e rebase de conflitos
   docx.js         leitor de .docx (zip + word/document.xml)
@@ -237,21 +258,24 @@ src/
   text.js         normalização de texto (\r\n -> \n)
   adapters.js     matriz de editores + exceções
   errors.js       erros com código e status HTTP
+  version.js      versão compartilhada
 plugin/
   core.js         comandos que rodam dentro do ONLYOFFICE (Office API)
   plugin.js       painel, polling, heartbeat, dedupe e ack
   index.html, styles.css, config.json, icon.png
 assets/           logo.svg, logo-mark.svg e versões PNG
 docs/             arquitetura, plugin e contrato com o Matuta
-examples/demo.js  exemplo de uso da API
+examples/         demo da API e exemplo de uso embutido
 test/             testes com node:test
 ```
 
 ## Próximos passos
 
-1. Diff por run para não perder negrito/itálico dentro de um parágrafo.
-2. Tabelas e cabeçalhos/rodapés no sync.
-3. Código de sessão curto para casar automaticamente com o documento aberto.
-4. Token local e CORS restrito.
-5. Persistência da fila (sobreviver a reinício do daemon).
-6. Empacotamento `.plugin` e instalação assistida.
+1. Ligar `startBridge()` no main do Matuta e chamar `store.sync()` depois de
+   cada edição (o lado do Matuta).
+2. Diff por run para não perder negrito/itálico dentro de um parágrafo.
+3. Tabelas e cabeçalhos/rodapés no sync.
+4. Código de sessão curto para casar automaticamente com o documento aberto.
+5. Token local e CORS restrito.
+6. Persistência da fila (sobreviver a reinício do Matuta).
+7. Empacotamento `.plugin` e instalação assistida.

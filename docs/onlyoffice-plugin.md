@@ -2,7 +2,7 @@
 
 O plugin é HTML/JS puro e usa o SDK oficial (`window.Asc.plugin`). Ele não
 grava no arquivo e **não lê o `.docx`**: aplica no documento aberto as
-operações que o daemon calculou.
+operações que a ponte calculou.
 
 Arquivos:
 
@@ -48,12 +48,15 @@ ln -s /caminho/para/buffbuff/plugin \
 ### Linux
 
 ```sh
-~/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/
+~/.local/share/onlyoffice/desktopeditors/data/sdkjs-plugins/
 ```
+
+Em instalações mais antigas o `data/` pode não existir; nesse caso use
+`~/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/`.
 
 ```sh
 ln -s /caminho/para/buffbuff/plugin \
-  ~/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/{02237390-6EB3-41F7-835F-2A89DC8928C2}
+  ~/.local/share/onlyoffice/desktopeditors/data/sdkjs-plugins/{02237390-6EB3-41F7-835F-2A89DC8928C2}
 ```
 
 ### Flatpak
@@ -64,7 +67,7 @@ ln -s /caminho/para/buffbuff/plugin \
 
 Depois de copiar/criar o link, reinicie o ONLYOFFICE. O plugin aparece em
 **Plugins**. Abra-o, escolha a sessão e clique em **Conectar**. Na primeira
-conexão ele lê o texto do documento e manda para o daemon; a partir daí as
+conexão ele lê o texto do documento e manda para a ponte; a partir daí as
 sincronizações aparecem no painel e são aplicadas em ~1 s.
 
 ## Instalação no ONLYOFFICE Docs (servidor)
@@ -97,12 +100,13 @@ Se o ambiente for offline, baixe o `plugins.js` e sirva localmente.
 Para testar sem instalar, use um symlink (acima) ou o Plugin Manager do
 ONLYOFFICE apontando para a pasta.
 
-## Como o plugin fala com o daemon
+## Como o plugin fala com a ponte
 
-`http://127.0.0.1:47123`. Requisitos:
+`http://127.0.0.1:47123`, servido pela ponte que o Matuta inicia dentro do
+próprio processo (`startBridge()`). Requisitos:
 
-- o daemon precisa estar rodando (`npm start`);
-- CORS é liberado pelo daemon;
+- o Matuta precisa estar aberto (ou `npm start` em desenvolvimento);
+- CORS é liberado pela ponte;
 - no ONLYOFFICE Docs servido por HTTPS, o navegador pode bloquear chamadas
   para `http://127.0.0.1` (mixed content). Nesse caso use HTTPS ou um proxy.
 
@@ -124,17 +128,17 @@ Asc.plugin.callCommand(core.officeApplyCommand, false, true, callback);
 - A edição inteira roda em uma chamada, o que na prática vira um passo de
   undo.
 - O retorno é o texto final dos parágrafos; o plugin manda isso no `ack` para o
-  daemon atualizar a base.
+  ponte atualizar a base.
 
 Os parágrafos são enumerados com `ApiDocument.GetElementsCount()` +
 `ApiDocument.GetElement(i)` e filtrados por `GetClassType() === "paragraph"`.
-Essa é a mesma definição usada pelo leitor de `.docx` do daemon (parágrafos
+Essa é a mesma definição usada pelo leitor de `.docx` da ponte (parágrafos
 filhos diretos de `<w:body>`), então os índices batem.
 
 ### Idempotência
 
 O plugin guarda os ids de edições já aplicadas em memória e em `localStorage`.
-Se o daemon reentregar a mesma edição (timeout de ack, por exemplo), o plugin
+Se a ponte reentregar a mesma edição (timeout de ack, por exemplo), o plugin
 não aplica de novo: só relê o documento e confirma.
 
 ### Limitações
@@ -142,7 +146,7 @@ não aplica de novo: só relê o documento e confirma.
 - `SetText` troca o conteúdo do parágrafo; formatação inline (negrito no meio
   do parágrafo) se perde no parágrafo alterado.
 - Tabelas e cabeçalhos/rodapés não entram no sync.
-- O plugin precisa do daemon em `127.0.0.1:47123` (ou `window.BUFFBUFF_URL`).
+- O plugin precisa da ponte em `127.0.0.1:47123` (ou `window.BUFFBUFF_URL`).
   No ONLYOFFICE Docs em HTTPS, mixed content pode bloquear; use HTTPS/proxy.
 
 ## Celular

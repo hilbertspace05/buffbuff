@@ -73,6 +73,21 @@ export class BadRequestError extends BuffbuffError {
   }
 }
 
+// A ponte embutida não conseguiu abrir a porta (outro Matuta/buffbuff já está
+// rodando, ou a porta 47123 está ocupada).
+export class BridgePortInUseError extends BuffbuffError {
+  constructor(host, port) {
+    super(
+      `A porta ${port} em ${host} já está em uso. Feche o outro Matuta/buffbuff ou use outra porta.`,
+      {
+        code: 'BRIDGE_PORT_IN_USE',
+        status: 409,
+        details: { host, port }
+      }
+    );
+  }
+}
+
 // O cliente mandou um arquivo que não é um .docx legível (zip quebrado, sem
 // word/document.xml, zip64, etc.). O fallback do cliente é mandar o texto.
 export class InvalidDocxError extends BuffbuffError {

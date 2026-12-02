@@ -60,7 +60,7 @@ test('conflito usa o estado reportado pelo plugin para recalcular', () => {
   ]);
 
   // O usuário tinha mudado o parágrafo: o plugin aborta com CONFLICT e manda
-  // o texto real. O daemon recalcula contra esse texto.
+  // o texto real. A ponte recalcula contra esse texto.
   const conflict = store.ack(id, edit.id, {
     ok: false,
     error: 'O documento mudou',

@@ -1,11 +1,11 @@
 /* global Asc */
 // Plugin do ONLYOFFICE. Ele não escreve no .docx: pede ao editor que aplique
 // as operações no documento que já está aberto, usando a API oficial
-// (Office API dentro de Asc.plugin.callCommand). O daemon guarda a fila e o
-// texto de referência.
+// (Office API dentro de Asc.plugin.callCommand). A ponte embutida no Matuta
+// guarda a fila e o texto de referência.
 
 (() => {
-  const DAEMON = window.BUFFBUFF_URL || 'http://127.0.0.1:47123';
+  const BRIDGE = window.BUFFBUFF_URL || 'http://127.0.0.1:47123';
   const POLL_MS = 800;
   const HEARTBEAT_MS = 10_000;
   const COMMAND_TIMEOUT_MS = 8_000;
@@ -55,7 +55,7 @@
   }
 
   async function api(path, options = {}) {
-    const response = await fetch(`${DAEMON}${path}`, {
+    const response = await fetch(`${BRIDGE}${path}`, {
       headers: { 'content-type': 'application/json', ...(options.headers || {}) },
       ...options
     });
@@ -106,7 +106,7 @@
         setStatus(`${sessions.length} sessão(ões) encontrada(s). Escolha e conecte.`, true);
       }
     } catch (error) {
-      setStatus('Daemon do buffbuff não encontrado em 127.0.0.1:47123.', false);
+      setStatus('Ponte do buffbuff não encontrada em 127.0.0.1:47123. Abra o Matuta.', false);
       log(error.message);
     }
   }
@@ -220,7 +220,7 @@
     state.hasBaseline = false;
 
     try {
-      // O texto atual é a base do diff. Se a leitura falhar, o daemon guarda o
+      // O texto atual é a base do diff. Se a leitura falhar, a ponte guarda o
       // alvo e o heartbeat tenta de novo.
       let paragraphs = null;
       try {
@@ -356,7 +356,7 @@
       );
       log(
         result.code === 'CONFLICT'
-          ? 'O documento mudou; o daemon vai recalcular a edição.'
+          ? 'O documento mudou; a ponte vai recalcular a edição.'
           : `Não aplicada: ${result.error || result.code}`
       );
       state.applying = false;
@@ -381,7 +381,7 @@
           `${result.paragraphs?.length ?? '?'} parágrafo(s)).`
       );
     } catch (error) {
-      log(`Aplicada, mas o daemon não confirmou: ${error.message}`);
+      log(`Aplicada, mas a ponte não confirmou: ${error.message}`);
     } finally {
       state.applying = false;
     }

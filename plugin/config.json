@@ -2,7 +2,7 @@
   "name": "buffbuff",
   "guid": "asc.{02237390-6EB3-41F7-835F-2A89DC8928C2}",
   "baseUrl": "",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minVersion": "7.0.0",
   "variations": [
     {

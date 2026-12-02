@@ -45,7 +45,7 @@
   //   2. simula as operações e confere os `expect` — se algo mudou, aborta sem
   //      tocar no documento (CONFLICT);
   //   3. aplica de verdade;
-  //   4. devolve o texto final para o daemon atualizar a base.
+  //   4. devolve o texto final para a ponte atualizar a base.
   function officeApplyCommand() {
     var result = { ok: false, code: 'BAD_EDIT', error: '', applied: 0, paragraphs: [] };
 
@@ -121,7 +121,7 @@
     var elements = collect();
     var texts = readTexts(elements);
 
-    // O daemon calculou os índices com uma quantidade de parágrafos. Se o
+    // A ponte calculou os índices com uma quantidade de parágrafos. Se o
     // documento ganhou/perdeu parágrafos desde então, os índices não valem.
     if (typeof edit.baseCount === 'number' && texts.length !== edit.baseCount) {
       return finish(

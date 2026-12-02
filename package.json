@@ -1,9 +1,26 @@
 {
   "name": "buffbuff",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Ponte local para editar documentos abertos: plugin do ONLYOFFICE e fallback para os demais editores.",
+  "description": "Ponte local embutível para editar ao vivo um documento aberto no ONLYOFFICE, com plugin e daemon opcional de desenvolvimento.",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./embed": "./src/embed.cjs",
+    "./server": "./src/server.js",
+    "./sessions": "./src/sessions.js",
+    "./docx": "./src/docx.js",
+    "./diff": "./src/diff.js"
+  },
+  "files": [
+    "src",
+    "plugin",
+    "docs",
+    "assets",
+    "README.md",
+    "AGENTS.md"
+  ],
   "engines": {
     "node": ">=22"
   },
@@ -12,6 +29,7 @@
     "dev": "node --watch src/cli.js",
     "test": "node --test test/*.test.js",
     "demo": "node examples/demo.js",
+    "embed": "node examples/embed.js",
     "plugin:pack": "sh scripts/pack-plugin.sh"
   }
 }

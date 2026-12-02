@@ -2,7 +2,7 @@
 
 | Editor | Edição ao vivo | Como | Fallback |
 |---|---|---|---|
-| **ONLYOFFICE Desktop** | Sim | Plugin + daemon | — |
+| **ONLYOFFICE Desktop** | Sim | Plugin + ponte embutida no Matuta | — |
 | **ONLYOFFICE Docs** (servidor) | Sim | Plugin no `sdkjs-plugins` | — |
 | **Microsoft Word** | Não | — | `save-copy` |
 | **LibreOffice** | Não (por enquanto) | — | `save-copy` |
@@ -29,7 +29,7 @@ tem no botão “Salvar como”.
 
 O plugin também pode devolver `CONFLICT` no `result` do ack quando o documento
 aberto mudou entre o diff e a aplicação. Isso não é um erro para o cliente: o
-daemon recalcula sozinho a partir do texto real reportado pelo plugin.
+ponte recalcula sozinha a partir do texto real reportado pelo plugin.
 
 ## Por que não dá para ser genérico
 

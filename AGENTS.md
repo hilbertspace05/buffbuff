@@ -5,6 +5,10 @@
 `buffbuff` é uma ponte local para **editar um documento que já está aberto no
 editor**, sem brigar com o lock do arquivo.
 
+A ponte é uma **biblioteca** que o Matuta inicia no próprio processo
+(`startBridge()`, main do Electron). Não é um daemon do sistema e não precisa
+de `npm start` em produção; o CLI é só para desenvolver/testar o plugin.
+
 O problema que ele resolve: Word, ONLYOFFICE e LibreOffice mantêm o `.docx` na
 memória e bloqueiam a escrita no disco. Escrever no arquivo não funciona (e,
 mesmo que funcionasse, o editor sobrescreveria a mudança ao salvar). A única
@@ -13,23 +17,26 @@ edição.
 
 A estratégia do projeto:
 
-- **ONLYOFFICE Desktop/Docs:** plugin que conversa com o daemon local e aplica
+- **ONLYOFFICE Desktop/Docs:** plugin que conversa com a ponte local e aplica
   as operações no documento aberto via `Asc.plugin`.
 - **Todos os outros editores:** não existe API genérica de edição ao vivo.
-  O daemon responde com um erro explícito (`EDITOR_UNSUPPORTED`) e o cliente
+  A ponte responde com um erro explícito (`EDITOR_UNSUPPORTED`) e o cliente
   deve cair no fallback (salvar uma cópia / “Salvar como”).
 - **Celular:** os apps nativos do ONLYOFFICE (iOS/Android) não instalam
   plugins. O caminho no celular é o fallback (compartilhar/salvar cópia) ou o
   ONLYOFFICE Docs no navegador, com o plugin instalado no servidor.
 
-Este repositório é o **primeiro draft**. Ele já tem o daemon, a API, o plugin
+Este repositório é o **primeiro draft**. Ele já tem a ponte, a API, o plugin
 e os testes; o que falta está em “Próximos passos”.
 
 ## Estrutura
 
 ```
 src/
-  cli.js          inicia o daemon
+  index.js        entrada da biblioteca
+  bridge.js       startBridge(): sobe a ponte no processo do Matuta
+  embed.cjs       atalho CommonJS para o main do Electron
+  cli.js          CLI de desenvolvimento (npm start)
   server.js       API HTTP (sem dependências externas)
   sessions.js     sessões, fila, base de texto e rebase de conflitos
   docx.js         leitor de .docx (zip + word/document.xml)
@@ -38,6 +45,7 @@ src/
   text.js         normalização de texto (\r\n -> \n)
   adapters.js     matriz de editores + exceções
   errors.js       erros com código e status HTTP
+  version.js      versão compartilhada
 plugin/           plugin do ONLYOFFICE (HTML/JS puro)
   core.js         comandos que rodam no contexto do editor (Office API)
   plugin.js       painel, polling, dedupe e ack
@@ -56,12 +64,16 @@ test/             testes com node:test
 ## Comandos
 
 ```sh
-npm start        # sobe em http://127.0.0.1:47123
+npm start        # CLI de desenvolvimento em http://127.0.0.1:47123
 npm test         # roda a suíte
-npm run demo     # exemplo contra um daemon já rodando
+npm run demo     # exemplo contra a ponte rodando
+npm run embed    # exemplo de uso embutido (o jeito do Matuta)
 ```
 
-Não há dependências de runtime: o daemon usa só `node:http`, `node:crypto` etc.
+No Matuta, a ponte sobe com `startBridge()` (ver
+`docs/matuta-integration.md`); não há processo separado em produção.
+
+Não há dependências de runtime: a ponte usa só `node:http`, `node:crypto` etc.
 
 ## API (v1)
 
@@ -89,39 +101,43 @@ Operações suportadas:
 ```
 
 `index` é a posição entre os parágrafos de corpo (a mesma lista que o plugin
-enumera). O fluxo recomendado é `/sync`: o daemon lê o `.docx`, compara com o
+enumera). O fluxo recomendado é `/sync`: a ponte lê o `.docx`, compara com o
 texto que o plugin reportou e gera as operações sozinho.
 
 ## Convenções
 
 - JavaScript ESM (`type: module`), Node 22+.
-- Sem dependências externas no daemon. O plugin é HTML/JS puro.
+- Sem dependências externas na ponte. O plugin é HTML/JS puro.
 - Erros de domínio em `errors.js`, com `code` estável e `status` HTTP.
-- Tudo é local: o daemon deve escutar em `127.0.0.1` por padrão.
+- Tudo é local: a ponte escuta em `127.0.0.1:47123` por padrão.
 - Não grave no `.docx` enquanto outro editor estiver aberto. O desenho é
   sempre “pedir ao editor para aplicar”.
 
 ## Próximos passos (ordem sugerida)
 
-1. **Diff por run:** hoje a troca de texto de um parágrafo usa `SetText` e
+1. **Ligar a ponte no Matuta:** chamar `startBridge()` no main do Electron e
+   `bridge.syncDocx()` depois de cada edição. É o que tira o `npm start` do
+   fluxo de produção (ver `docs/matuta-integration.md`).
+2. **Diff por run:** hoje a troca de texto de um parágrafo usa `SetText` e
    perde negrito/itálico inline. Evoluir `diff.js`/`core.js` para operar em
    runs ou em trechos do parágrafo.
-2. **Tabelas e cabeçalhos/rodapés:** o sync cobre só parágrafos de corpo.
-3. **Casamento de sessão:** hoje o plugin lista as sessões e o usuário escolhe.
+3. **Tabelas e cabeçalhos/rodapés:** o sync cobre só parágrafos de corpo.
+4. **Casamento de sessão:** hoje o plugin lista as sessões e o usuário escolhe.
    Melhor: o Matuta cria a sessão com um `code` curto e o plugin pede esse
    código; ou o plugin lê o caminho do documento por uma API do ONLYOFFICE.
-4. **Autenticação local:** token por sessão (`x-buffbuff-token`) e CORS restrito.
-5. **Persistência da fila:** sobreviver a reinício do daemon.
-6. **Fallback no cliente:** mapear `EDITOR_UNSUPPORTED`, `EDITOR_LOCKED` e
+5. **Autenticação local:** token por sessão (`x-buffbuff-token`) e CORS restrito.
+6. **Persistência da fila:** sobreviver a reinício do Matuta.
+7. **Fallback no cliente:** mapear `EDITOR_UNSUPPORTED`, `EDITOR_LOCKED` e
    `DOCX_INVALID` para “Salvar como”/“mandar texto” no Matuta.
-7. **Word (opcional):** adaptador COM no Windows (`Word.Application`) atrás de
+8. **Word (opcional):** adaptador COM no Windows (`Word.Application`) atrás de
    uma flag, apenas como experimento; não é compatível com ONLYOFFICE.
-8. **Empacotamento do plugin:** `npm run plugin:pack` já gera o `.plugin`;
+9. **Empacotamento do plugin:** `npm run plugin:pack` já gera o `.plugin`;
    falta instalação assistida.
 
 ## Testar o plugin manualmente
 
-1. `npm start`
+1. `npm start` (só para testar sem o Matuta; em produção o Matuta inicia a
+   ponte com `startBridge()`).
 2. Crie uma sessão:
    ```sh
    curl -s -X POST http://127.0.0.1:47123/v1/sessions \
@@ -137,7 +153,7 @@ texto que o plugin reportou e gera as operações sozinho.
      -H 'content-type: application/json' \
      -d '{"operations":[{"op":"append","text":"Veio do buffbuff"}]}'
    ```
-   ou o estado inteiro (o daemon faz o diff):
+   ou o estado inteiro (a ponte faz o diff):
    ```sh
    curl -s -X POST http://127.0.0.1:47123/v1/sessions/SEU_ID/sync \
      -H 'content-type: application/json' \

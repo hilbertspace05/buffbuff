@@ -15,9 +15,12 @@ faz no ONLYOFFICE.
 
 ## Componentes
 
-### 1. Daemon (`src/`)
+### 1. Ponte embutida (`src/bridge.js`)
 
-Processo Node local, sem dependências, que escuta em `127.0.0.1:47123`.
+Roda **dentro do processo do Matuta** (main do Electron), sem dependências, e
+escuta em `127.0.0.1:47123` enquanto o app estiver aberto. Não é um daemon
+separado, não é serviço do sistema e não precisa de `npm start`; o CLI em
+`src/cli.js` é só uma conveniência de desenvolvimento.
 
 - Mantém **sessões**: `documento X aberto no editor Y`.
 - Mantém uma **fila de edições** por sessão.
@@ -25,14 +28,15 @@ Processo Node local, sem dependências, que escuta em `127.0.0.1:47123`.
   reportou) e o **alvo** pedido pelo cliente (`syncTarget`).
 - Sabe ler `.docx` (`docx.js`, zip + `word/document.xml`) e transformar
   diferenças em operações (`diff.js`).
-- Expõe uma API HTTP para o cliente (Matuta) e para o plugin.
+- Expõe uma API HTTP para o plugin e uma API direta (`bridge.store`) para o
+  Matuta.
 - **Não escreve em `.docx`.**
 
 ### 2. Plugin do ONLYOFFICE (`plugin/`)
 
 Roda dentro do editor. Faz três coisas:
 
-1. Lê o texto atual dos parágrafos e registra a sessão no daemon.
+1. Lê o texto atual dos parágrafos e registra a sessão na ponte.
 2. Faz polling da fila e aplica cada edição com **um único**
    `Asc.plugin.callCommand`, usando a Office API:
    - `setParagraph` → `ApiParagraph.SetText`;
@@ -54,7 +58,7 @@ código curto de sessão.
 ### 3. Adaptadores (`src/adapters.js`)
 
 Matriz de editores. `onlyoffice` é `live: true`; todos os outros são
-`live: false` e o daemon responde `EDITOR_UNSUPPORTED` com
+`live: false` e a ponte responde `EDITOR_UNSUPPORTED` com
 `fallback: "save-copy"`. O cliente decide o que fazer (por exemplo, abrir o
 diálogo de “Salvar como” do Matuta).
 
@@ -62,10 +66,10 @@ diálogo de “Salvar como” do Matuta).
 
 ```
 Matuta edita o .docx (biblioteca de docx)
-  POST /v1/sessions/:id/sync { contentBase64 | paragraphs | filePath }
+  bridge.syncDocx(sessionId, bytes)   // ou POST /v1/sessions/:id/sync
         │
         ▼
-daemon
+ponte (dentro do Matuta)
   - extrai os parágrafos (docx.js) ou recebe o array pronto
   - guarda como `syncTarget`
   - se ainda não tem base (plugin não conectou), espera
@@ -85,11 +89,11 @@ plugin: callCommand(officeApplyCommand)
 plugin: POST /ack { ok, result: { paragraphs } }
         │
         ▼
-daemon: atualiza a base; se o alvo ainda não bate, recalcula
+ponte: atualiza a base; se o alvo ainda não bate, recalcula
 ```
 
 Se o plugin ainda não conectou, o alvo fica guardado. Quando ele conecta e
-manda o texto atual, o daemon faz o diff na hora — dá para editar no Matuta
+manda o texto atual, a ponte faz o diff na hora — dá para editar no Matuta
 antes de abrir o painel do plugin.
 
 ## Fluxo 2: operações prontas
@@ -100,7 +104,7 @@ Matuta
   POST /v1/sessions/:id/edits { operations: [...] }   -> 202
         │
         ▼
-daemon: fila da sessão
+ponte: fila da sessão
         │
 plugin: GET /next
         │
@@ -110,18 +114,18 @@ plugin: callCommand + Office API
 plugin: POST /ack { editId, ok, result }
         │
         ▼
-daemon: remove da fila, registra em applied
+ponte: remove da fila, registra em applied
 ```
 
 ## Base, alvo e conflito
 
 - `paragraphs` — último texto que o plugin reportou (base do diff).
 - `syncTarget` — estado desejado pelo cliente.
-- `syncAttempts` — quantas vezes o daemon já recalculou por conflito.
+- `syncAttempts` — quantas vezes a ponte já recalculou por conflito.
 
 Quando o plugin aplica uma edição, ele confere cada `expect` **antes** de
 alterar qualquer coisa. Se o usuário mudou o documento no meio do caminho, o
-plugin devolve `CONFLICT` + o texto real. O daemon:
+plugin devolve `CONFLICT` + o texto real. A ponte:
 1. troca a base pelo texto real;
 2. refaz o diff contra o mesmo alvo;
 3. enfileira de novo (até `maxSyncRetries`, padrão 2).
@@ -132,7 +136,7 @@ Assim o sync não aplica índices velhos nem duplica parágrafos.
 
 - O plugin guarda os `edit.id` já aplicados (memória + `localStorage`) e, se
   receber a mesma edição de novo, só confirma com o texto atual.
-- O daemon reentrega uma edição não confirmada após 30 s (`REDELIVERY_MS`).
+- A ponte reentrega uma edição não confirmada após 30 s (`REDELIVERY_MS`).
 - Um `ack` repetido para uma edição já confirmada responde `alreadyApplied:
   true` em vez de erro.
 
@@ -145,7 +149,7 @@ Assim o sync não aplica índices velhos nem duplica parágrafos.
 
 ## Limitações do estado atual
 
-- Fila em memória: reiniciar o daemon perde edições pendentes.
+- Fila em memória: fechar o Matuta perde edições pendentes.
 - Sem autenticação: qualquer processo local pode usar a API.
 - Sem CORS restrito.
 - Diff por parágrafo: um parágrafo alterado perde formatação inline (runs).

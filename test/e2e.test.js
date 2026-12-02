@@ -1,4 +1,4 @@
-// Teste de ponta a ponta sem ONLYOFFICE: sobe o daemon de verdade e roda o
+// Teste de ponta a ponta sem ONLYOFFICE: sobe a ponte de verdade e roda o
 // core do plugin contra um Api falso. Cobre exatamente o protocolo que o
 // editor usa (next -> callCommand -> ack), inclusive o recálculo por conflito.
 
@@ -92,7 +92,7 @@ test('sync -> next -> plugin -> ack atualiza o documento', async () => {
   assert.equal(ack.body.session.document.paragraphs, 3);
 });
 
-test('conflito: plugin aborta, daemon recalcula e aplica de novo', async () => {
+test('conflito: plugin aborta, ponte recalcula e aplica de novo', async () => {
   const office = createOffice(['Contrato', 'Valor: 1.500']);
   const plugin = loadPlugin(office);
 
@@ -108,7 +108,7 @@ test('conflito: plugin aborta, daemon recalcula e aplica de novo', async () => {
     body: JSON.stringify({ paragraphs: read.paragraphs })
   });
 
-  // O usuário mexeu no documento depois que o daemon guardou a base.
+  // O usuário mexeu no documento depois que a ponte guardou a base.
   office.doc.elements[1].text = 'valor digitado pelo usuário';
 
   await api(`/v1/sessions/${id}/sync`, {

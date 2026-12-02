@@ -1,6 +1,6 @@
 // Exemplo de cliente: simula o Matuta criando uma sessão, enfileirando
-// operações e sincronizando o estado inteiro do documento. Rode o daemon em
-// outro terminal (`npm start`) antes.
+// operações e sincronizando o estado inteiro do documento. Rode a ponte em
+// modo desenvolvimento (`npm start`) em outro terminal antes.
 
 const BASE = process.env.BUFFBUFF_URL || 'http://127.0.0.1:47123';
 
@@ -41,8 +41,8 @@ try {
     });
     console.log('edição enfileirada:', queued.status, queued.data);
 
-    // 1b) Caminho "Matuta": manda o estado desejado do documento e deixa o
-    // daemon calcular o diff. No uso real seria o .docx editado em base64.
+    // 1b) Caminho "Matuta": manda o estado desejado do documento e deixa a
+    // ponte calcular o diff. No uso real seria o .docx editado em base64.
     const synced = await api(`/v1/sessions/${sessionId}/sync`, {
       method: 'POST',
       body: JSON.stringify({
