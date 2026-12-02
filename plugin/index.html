@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>buffbuff</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="head">
+        <div>
+          <h1>buffbuff</h1>
+          <p class="sub">edições ao vivo neste documento</p>
+        </div>
+        <span class="dot" id="dot" title="estado da conexão"></span>
+      </header>
+
+      <p class="status" id="status">Procurando o daemon em 127.0.0.1:47123…</p>
+
+      <label class="field">
+        Sessão aberta no Matuta
+        <select id="session"></select>
+      </label>
+
+      <div class="actions">
+        <button type="button" id="refresh" class="ghost">Atualizar</button>
+        <button type="button" id="connect" class="primary">Conectar</button>
+      </div>
+
+      <p class="hint">
+        O Matuta cria a sessão apontando para este arquivo. Escolha a sessão e
+        conecte; as edições aparecem aqui sem salvar no disco.
+      </p>
+
+      <pre class="log" id="log" aria-live="polite"></pre>
+    </main>
+
+    <script type="text/javascript" src="https://onlyoffice.github.io/sdkjs-plugins/v1/plugins.js"></script>
+    <script src="plugin.js"></script>
+  </body>
+</html>

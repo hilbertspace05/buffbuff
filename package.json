@@ -1,0 +1,17 @@
+{
+  "name": "buffbuff",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ponte local para editar documentos abertos: plugin do ONLYOFFICE e fallback para os demais editores.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "dev": "node --watch src/cli.js",
+    "test": "node --test test/*.test.js",
+    "demo": "node examples/demo.js",
+    "plugin:pack": "sh scripts/pack-plugin.sh"
+  }
+}
