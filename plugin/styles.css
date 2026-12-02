@@ -26,7 +26,16 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -0.4px; }
 .dot { width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: #cf4a5f; }
 .dot.on { background: #2f8a45; }
 
-.status { margin: 14px 0 12px; color: var(--muted); font-size: 12.5px; }
+.status { margin: 14px 0 4px; color: var(--muted); font-size: 12.5px; }
+
+.stats {
+  margin: 0 0 12px;
+  padding: 6px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 
 .field { display: grid; gap: 6px; margin-bottom: 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
 select {

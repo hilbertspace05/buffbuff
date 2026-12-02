@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-labelledby="titulo">
+  <title id="titulo">buffbuff</title>
+  <defs>
+    <linearGradient id="fundo-icone" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c24755" />
+      <stop offset="1" stop-color="#942a38" />
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="200" height="200" rx="44" fill="url(#fundo-icone)" />
+
+  <g transform="rotate(-8 100 108)">
+    <rect x="58" y="54" width="92" height="116" rx="13" fill="#fdf7f1" opacity="0.32" />
+  </g>
+
+  <rect x="72" y="66" width="92" height="116" rx="13" fill="#ffffff" />
+  <rect x="90" y="90" width="56" height="9" rx="4.5" fill="#b23a48" />
+  <rect x="90" y="110" width="48" height="7" rx="3.5" fill="#d9a3a9" />
+  <rect x="90" y="125" width="54" height="7" rx="3.5" fill="#e5c3c7" />
+  <rect x="90" y="140" width="34" height="7" rx="3.5" fill="#e5c3c7" />
+
+  <circle cx="154" cy="160" r="9" fill="#2f8a45" stroke="#ffffff" stroke-width="4.5" />
+</svg>

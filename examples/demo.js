@@ -1,5 +1,6 @@
-// Exemplo de cliente: simula o Matuta criando uma sessão e enfileirando
-// edições. Rode o daemon em outro terminal (`npm start`) antes.
+// Exemplo de cliente: simula o Matuta criando uma sessão, enfileirando
+// operações e sincronizando o estado inteiro do documento. Rode o daemon em
+// outro terminal (`npm start`) antes.
 
 const BASE = process.env.BUFFBUFF_URL || 'http://127.0.0.1:47123';
 
@@ -39,6 +40,21 @@ try {
       })
     });
     console.log('edição enfileirada:', queued.status, queued.data);
+
+    // 1b) Caminho "Matuta": manda o estado desejado do documento e deixa o
+    // daemon calcular o diff. No uso real seria o .docx editado em base64.
+    const synced = await api(`/v1/sessions/${sessionId}/sync`, {
+      method: 'POST',
+      body: JSON.stringify({
+        paragraphs: [
+          'CONTRATO DE PRESTAÇÃO DE SERVIÇOS',
+          'Valor: 9.999',
+          'Nova cláusula criada pelo Matuta.'
+        ],
+        source: 'demo'
+      })
+    });
+    console.log('sync:', synced.status, synced.data);
   }
 
   // 2) Word: o caso de exceção. O cliente deve cair no fallback "salvar cópia".

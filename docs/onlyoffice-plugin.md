@@ -1,7 +1,14 @@
 # Plugin do ONLYOFFICE
 
 O plugin é HTML/JS puro e usa o SDK oficial (`window.Asc.plugin`). Ele não
-grava no arquivo: aplica as operações no documento aberto.
+grava no arquivo e **não lê o `.docx`**: aplica no documento aberto as
+operações que o daemon calculou.
+
+Arquivos:
+
+- `core.js` — os comandos que rodam dentro do contexto do editor (Office API);
+- `plugin.js` — painel, polling, heartbeat, dedupe e ack;
+- `index.html`, `styles.css`, `config.json`.
 
 ## Instalação no Desktop
 
@@ -56,7 +63,9 @@ ln -s /caminho/para/buffbuff/plugin \
 ```
 
 Depois de copiar/criar o link, reinicie o ONLYOFFICE. O plugin aparece em
-**Plugins**. Abra-o, escolha a sessão e clique em **Conectar**.
+**Plugins**. Abra-o, escolha a sessão e clique em **Conectar**. Na primeira
+conexão ele lê o texto do documento e manda para o daemon; a partir daí as
+sincronizações aparecem no painel e são aplicadas em ~1 s.
 
 ## Instalação no ONLYOFFICE Docs (servidor)
 
@@ -96,6 +105,45 @@ ONLYOFFICE apontando para a pasta.
 - CORS é liberado pelo daemon;
 - no ONLYOFFICE Docs servido por HTTPS, o navegador pode bloquear chamadas
   para `http://127.0.0.1` (mixed content). Nesse caso use HTTPS ou um proxy.
+
+## Como a edição é aplicada
+
+O plugin não usa `executeMethod` para o texto: tudo passa por um único
+`Asc.plugin.callCommand`, que executa a função no contexto do editor com a
+Office API disponível.
+
+```js
+Asc.plugin.callCommand(core.officeApplyCommand, false, true, callback);
+```
+
+- `false` no segundo argumento é importante: `true` fecharia a janela do plugin
+  depois de cada edição.
+- `Asc.scope.buffbuffEdit` leva a edição para dentro do comando.
+- O comando lê os parágrafos, confere os `expect` de todas as operações e só
+  então aplica. Se algo mudou, devolve `CONFLICT` **sem tocar no documento**.
+- A edição inteira roda em uma chamada, o que na prática vira um passo de
+  undo.
+- O retorno é o texto final dos parágrafos; o plugin manda isso no `ack` para o
+  daemon atualizar a base.
+
+Os parágrafos são enumerados com `ApiDocument.GetElementsCount()` +
+`ApiDocument.GetElement(i)` e filtrados por `GetClassType() === "paragraph"`.
+Essa é a mesma definição usada pelo leitor de `.docx` do daemon (parágrafos
+filhos diretos de `<w:body>`), então os índices batem.
+
+### Idempotência
+
+O plugin guarda os ids de edições já aplicadas em memória e em `localStorage`.
+Se o daemon reentregar a mesma edição (timeout de ack, por exemplo), o plugin
+não aplica de novo: só relê o documento e confirma.
+
+### Limitações
+
+- `SetText` troca o conteúdo do parágrafo; formatação inline (negrito no meio
+  do parágrafo) se perde no parágrafo alterado.
+- Tabelas e cabeçalhos/rodapés não entram no sync.
+- O plugin precisa do daemon em `127.0.0.1:47123` (ou `window.BUFFBUFF_URL`).
+  No ONLYOFFICE Docs em HTTPS, mixed content pode bloquear; use HTTPS/proxy.
 
 ## Celular
 

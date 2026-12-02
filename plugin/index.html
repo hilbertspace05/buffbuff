@@ -17,6 +17,7 @@
       </header>
 
       <p class="status" id="status">Procurando o daemon em 127.0.0.1:47123…</p>
+      <p class="stats" id="stats">texto do editor ainda não lido</p>
 
       <label class="field">
         Sessão aberta no Matuta
@@ -29,14 +30,16 @@
       </div>
 
       <p class="hint">
-        O Matuta cria a sessão apontando para este arquivo. Escolha a sessão e
-        conecte; as edições aparecem aqui sem salvar no disco.
+        O Matuta cria a sessão apontando para este arquivo e manda o texto novo
+        pelo daemon. Escolha a sessão e conecte; as edições aparecem aqui sem
+        salvar no disco.
       </p>
 
       <pre class="log" id="log" aria-live="polite"></pre>
     </main>
 
     <script type="text/javascript" src="https://onlyoffice.github.io/sdkjs-plugins/v1/plugins.js"></script>
+    <script src="core.js"></script>
     <script src="plugin.js"></script>
   </body>
 </html>

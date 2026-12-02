@@ -2,15 +2,16 @@
   "name": "buffbuff",
   "guid": "asc.{02237390-6EB3-41F7-835F-2A89DC8928C2}",
   "baseUrl": "",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minVersion": "7.0.0",
   "variations": [
     {
-      "description": "Aplica no documento aberto as edições enviadas pelo buffbuff.",
+      "description": "Aplica no documento aberto as edições de texto enviadas pelo buffbuff.",
       "url": "index.html",
       "isViewer": false,
       "isSystem": false,
       "isVisual": true,
+      "icons": "icon.png",
       "EditorsSupport": ["word"],
       "initDataType": "none",
       "initData": "",

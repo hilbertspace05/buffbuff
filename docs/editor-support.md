@@ -24,7 +24,12 @@ tem no botão “Salvar como”.
 - `PLUGIN_NOT_CONNECTED` (`409`) — a sessão existe, mas o plugin ainda não
   registrou. No draft a edição é enfileirada mesmo assim.
 - `SESSION_NOT_FOUND` (`404`).
+- `DOCX_INVALID` (`422`) — o `.docx` mandado para `/sync` não é legível.
 - `BAD_REQUEST` (`400`).
+
+O plugin também pode devolver `CONFLICT` no `result` do ack quando o documento
+aberto mudou entre o diff e a aplicação. Isso não é um erro para o cliente: o
+daemon recalcula sozinho a partir do texto real reportado pelo plugin.
 
 ## Por que não dá para ser genérico
 

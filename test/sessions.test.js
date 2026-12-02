@@ -38,7 +38,7 @@ test('fila acumula antes do plugin, entrega uma vez e confirma', () => {
   assert.equal(edit.redelivery, false);
   assert.equal(store.nextEdit(id), null); // já entregue, aguardando ack
 
-  const session = store.ack(id, edit.id, { ok: true });
+  const { session } = store.ack(id, edit.id, { ok: true });
   assert.equal(session.pending, 0);
   assert.equal(session.status, 'connected');
   assert.equal(session.applied, 1);

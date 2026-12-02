@@ -21,21 +21,35 @@ Processo Node local, sem dependências, que escuta em `127.0.0.1:47123`.
 
 - Mantém **sessões**: `documento X aberto no editor Y`.
 - Mantém uma **fila de edições** por sessão.
+- Mantém o **texto de referência** do documento (o último estado que o plugin
+  reportou) e o **alvo** pedido pelo cliente (`syncTarget`).
+- Sabe ler `.docx` (`docx.js`, zip + `word/document.xml`) e transformar
+  diferenças em operações (`diff.js`).
 - Expõe uma API HTTP para o cliente (Matuta) e para o plugin.
-- Não escreve em `.docx`.
+- **Não escreve em `.docx`.**
 
 ### 2. Plugin do ONLYOFFICE (`plugin/`)
 
-Roda dentro do editor. Faz duas coisas:
+Roda dentro do editor. Faz três coisas:
 
-1. Registra-se numa sessão do daemon.
-2. Faz polling da fila e aplica cada operação com `Asc.plugin`:
-   - `SearchAndReplace` para `replace`;
-   - `callCommand` + `Api.GetDocument()` para `append`/`insert`.
+1. Lê o texto atual dos parágrafos e registra a sessão no daemon.
+2. Faz polling da fila e aplica cada edição com **um único**
+   `Asc.plugin.callCommand`, usando a Office API:
+   - `setParagraph` → `ApiParagraph.SetText`;
+   - `insertParagraph` → cópia do parágrafo âncora + `ApiDocument.AddElement`;
+   - `deleteParagraph` → `ApiParagraph.Delete`;
+   - `append` → `ApiDocument.Push`;
+   - `replace` → `ApiDocument.SearchAndReplace`.
+3. Confirma o resultado (`ack`) com o texto final, que vira a nova base.
 
-O plugin não tem acesso ao caminho do arquivo (a API do ONLYOFFICE não expõe
-isso de forma confiável). Por isso o draft mostra a lista de sessões e o usuário
-escolhe a correta. O próximo passo é um código curto de sessão.
+O núcleo que roda no contexto do editor fica em `plugin/core.js` e é
+autossuficiente (o `callCommand` serializa a função; ela não enxerga o resto do
+plugin). O mesmo arquivo é testado em Node com um `Api` falso.
+
+O plugin **não tem acesso ao caminho do arquivo** e não lê o `.docx`. A API de
+plugins do ONLYOFFICE não expõe o sistema de arquivos. Por isso o casamento
+sessão ↔ documento é manual (o usuário escolhe a sessão). O próximo passo é um
+código curto de sessão.
 
 ### 3. Adaptadores (`src/adapters.js`)
 
@@ -44,7 +58,41 @@ Matriz de editores. `onlyoffice` é `live: true`; todos os outros são
 `fallback: "save-copy"`. O cliente decide o que fazer (por exemplo, abrir o
 diálogo de “Salvar como” do Matuta).
 
-## Fluxo de uma edição
+## Fluxo 1: sincronização por estado (recomendado)
+
+```
+Matuta edita o .docx (biblioteca de docx)
+  POST /v1/sessions/:id/sync { contentBase64 | paragraphs | filePath }
+        │
+        ▼
+daemon
+  - extrai os parágrafos (docx.js) ou recebe o array pronto
+  - guarda como `syncTarget`
+  - se ainda não tem base (plugin não conectou), espera
+  - senão: diff(base, alvo) -> operações
+        │
+        ▼
+plugin: GET /v1/sessions/:id/next (800 ms)
+        │
+        ▼
+plugin: callCommand(officeApplyCommand)
+  - lê os parágrafos atuais
+  - simula as operações e confere os `expect`
+  - se algo mudou: CONFLICT, não toca no documento
+  - senão aplica tudo em uma chamada e devolve o texto final
+        │
+        ▼
+plugin: POST /ack { ok, result: { paragraphs } }
+        │
+        ▼
+daemon: atualiza a base; se o alvo ainda não bate, recalcula
+```
+
+Se o plugin ainda não conectou, o alvo fica guardado. Quando ele conecta e
+manda o texto atual, o daemon faz o diff na hora — dá para editar no Matuta
+antes de abrir o painel do plugin.
+
+## Fluxo 2: operações prontas
 
 ```
 Matuta
@@ -54,20 +102,39 @@ Matuta
         ▼
 daemon: fila da sessão
         │
-plugin: GET /v1/sessions/:id/next (1s)
+plugin: GET /next
         │
         ▼
-plugin: Asc.plugin.SearchAndReplace / callCommand
+plugin: callCommand + Office API
         │
-plugin: POST /v1/sessions/:id/ack { editId, ok }
+plugin: POST /ack { editId, ok, result }
         │
         ▼
 daemon: remove da fila, registra em applied
 ```
 
-Se o plugin travar depois de pegar uma edição, ela é reentregue após 30s
-(`REDELIVERY_MS`). Ainda falta idempotência do lado do plugin para evitar
-aplicar duas vezes a mesma edição.
+## Base, alvo e conflito
+
+- `paragraphs` — último texto que o plugin reportou (base do diff).
+- `syncTarget` — estado desejado pelo cliente.
+- `syncAttempts` — quantas vezes o daemon já recalculou por conflito.
+
+Quando o plugin aplica uma edição, ele confere cada `expect` **antes** de
+alterar qualquer coisa. Se o usuário mudou o documento no meio do caminho, o
+plugin devolve `CONFLICT` + o texto real. O daemon:
+1. troca a base pelo texto real;
+2. refaz o diff contra o mesmo alvo;
+3. enfileira de novo (até `maxSyncRetries`, padrão 2).
+
+Assim o sync não aplica índices velhos nem duplica parágrafos.
+
+## Idempotência
+
+- O plugin guarda os `edit.id` já aplicados (memória + `localStorage`) e, se
+  receber a mesma edição de novo, só confirma com o texto atual.
+- O daemon reentrega uma edição não confirmada após 30 s (`REDELIVERY_MS`).
+- Um `ack` repetido para uma edição já confirmada responde `alreadyApplied:
+  true` em vez de erro.
 
 ## Estados da sessão
 
@@ -76,11 +143,11 @@ aplicar duas vezes a mesma edição.
 - `pending` — há edições na fila.
 - `delivering` — uma edição foi entregue ao plugin e aguarda ack.
 
-## Limitações do draft
+## Limitações do estado atual
 
 - Fila em memória: reiniciar o daemon perde edições pendentes.
 - Sem autenticação: qualquer processo local pode usar a API.
 - Sem CORS restrito.
-- `SearchAndReplace` não devolve quantas ocorrências trocou.
-- `insert` no draft é um `append` (não insere no cursor).
+- Diff por parágrafo: um parágrafo alterado perde formatação inline (runs).
+- Só parágrafos de corpo: tabelas/cabeçalhos/rodapés ficam fora.
 - O casamento sessão ↔ documento é manual.

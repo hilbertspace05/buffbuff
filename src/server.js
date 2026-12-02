@@ -2,11 +2,15 @@
 // volume local (um plugin, um cliente) e evita um install só para o draft.
 
 import http from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
 import { SessionStore } from './sessions.js';
 import { assertLiveEditor, listEditors, normalizeEditor } from './adapters.js';
+import { readDocxParagraphs } from './docx.js';
 import { BadRequestError, BuffbuffError } from './errors.js';
 
-const MAX_BODY_BYTES = 1_000_000;
+// O corpo pode trazer um .docx em base64, então é maior que o draft original.
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_DOCX_BYTES = 32 * 1024 * 1024;
 
 function corsHeaders() {
   return {
@@ -55,7 +59,43 @@ function readJson(req) {
   });
 }
 
-export function createServer({ store = new SessionStore(), version = '0.1.0' } = {}) {
+// O /sync aceita três formas, da mais simples para a mais "Matuta":
+//   1. paragraphs: ["...", "..."]  — o cliente já extraiu o texto;
+//   2. contentBase64: "..."        — o .docx inteiro, sem tocar no disco;
+//   3. filePath: "/tmp/copia.docx" — uma cópia do .docx (nunca o arquivo
+//      aberto no editor, para não brigar com o salvamento dele).
+async function paragraphsFromBody(body) {
+  if (Array.isArray(body.paragraphs)) {
+    if (!body.paragraphs.every((paragraph) => typeof paragraph === 'string')) {
+      throw new BadRequestError('"paragraphs" deve ser um array de textos.');
+    }
+    return body.paragraphs;
+  }
+
+  if (typeof body.contentBase64 === 'string' && body.contentBase64.trim()) {
+    const raw = body.contentBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (!raw || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+      throw new BadRequestError('"contentBase64" não é um base64 válido.');
+    }
+    return readDocxParagraphs(Buffer.from(raw, 'base64'));
+  }
+
+  if (typeof body.filePath === 'string' && body.filePath.trim()) {
+    const filePath = body.filePath;
+    const info = await stat(filePath).catch(() => null);
+    if (!info || !info.isFile()) {
+      throw new BadRequestError(`Arquivo não encontrado: ${filePath}`);
+    }
+    if (info.size > MAX_DOCX_BYTES) {
+      throw new BadRequestError('O .docx enviado é grande demais.');
+    }
+    return readDocxParagraphs(await readFile(filePath));
+  }
+
+  throw new BadRequestError('Envie "paragraphs", "contentBase64" ou "filePath".');
+}
+
+export function createServer({ store = new SessionStore(), version = '0.2.0' } = {}) {
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') {
@@ -104,13 +144,31 @@ export function createServer({ store = new SessionStore(), version = '0.1.0' } =
         }
 
         if (req.method === 'POST' && action === 'heartbeat') {
-          return sendJson(res, 200, { session: store.heartbeat(id) });
+          const body = await readJson(req);
+          return sendJson(res, 200, { session: store.heartbeat(id, body) });
+        }
+
+        if (req.method === 'POST' && action === 'state') {
+          const body = await readJson(req);
+          assertLiveEditor(store.get(id).editor);
+          return sendJson(res, 200, store.reportState(id, body.paragraphs));
         }
 
         if (req.method === 'POST' && action === 'edits') {
           const body = await readJson(req);
           assertLiveEditor(store.get(id).editor);
           return sendJson(res, 202, store.queueEdit(id, body.operations));
+        }
+
+        if (req.method === 'POST' && action === 'sync') {
+          const body = await readJson(req);
+          assertLiveEditor(store.get(id).editor);
+          const paragraphs = await paragraphsFromBody(body);
+          return sendJson(
+            res,
+            202,
+            store.sync(id, { paragraphs, source: body.source || 'client' })
+          );
         }
 
         if (req.method === 'GET' && action === 'next') {
@@ -127,8 +185,12 @@ export function createServer({ store = new SessionStore(), version = '0.1.0' } =
         if (req.method === 'POST' && action === 'ack') {
           const body = await readJson(req);
           assertLiveEditor(store.get(id).editor);
-          const session = store.ack(id, body.editId, { ok: body.ok, error: body.error });
-          return sendJson(res, 200, { session });
+          const result = store.ack(id, body.editId, {
+            ok: body.ok,
+            error: body.error,
+            result: body.result
+          });
+          return sendJson(res, 200, result);
         }
       }
 

@@ -1,0 +1,179 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SessionStore } from '../src/sessions.js';
+import { BadRequestError } from '../src/errors.js';
+
+test('sync antes do plugin fica guardado e vira diff no connect', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/sync.docx' });
+
+  const queued = store.sync(id, { paragraphs: ['a', 'b'] });
+  assert.equal(queued.queued, false);
+  assert.equal(queued.reason, 'waiting-for-plugin');
+  assert.equal(queued.session.sync.target, 2);
+  assert.equal(queued.session.document.paragraphs, null);
+
+  const connected = store.registerPlugin(id, { paragraphs: ['a', 'x'] });
+  assert.equal(connected.pending, 1);
+  assert.equal(connected.status, 'pending');
+  assert.equal(connected.document.paragraphs, 2);
+
+  const edit = store.nextEdit(id);
+  assert.equal(edit.kind, 'sync');
+  assert.deepEqual(edit.operations, [
+    { op: 'setParagraph', index: 1, expect: 'x', text: 'b' }
+  ]);
+
+  const ack = store.ack(id, edit.id, {
+    ok: true,
+    result: { ok: true, code: 'OK', applied: 1, paragraphs: ['a', 'b'] }
+  });
+  assert.equal(ack.session.pending, 0);
+  assert.equal(ack.session.sync, null);
+  assert.equal(ack.session.document.paragraphs, 2);
+  assert.equal(ack.retried, false);
+});
+
+test('sync sem mudanças não enfileira nada', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/igual.docx' });
+  store.registerPlugin(id, { paragraphs: ['a', 'b'] });
+
+  const result = store.sync(id, { paragraphs: ['a', 'b'] });
+  assert.equal(result.queued, false);
+  assert.equal(result.reason, 'no-changes');
+  assert.equal(result.session.pending, 0);
+  assert.equal(result.session.sync, null);
+});
+
+test('conflito usa o estado reportado pelo plugin para recalcular', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/conflito.docx' });
+  store.registerPlugin(id, { paragraphs: ['a', 'b'] });
+
+  const first = store.sync(id, { paragraphs: ['a', 'c'] });
+  assert.equal(first.queued, true);
+
+  const edit = store.nextEdit(id);
+  assert.deepEqual(edit.operations, [
+    { op: 'setParagraph', index: 1, expect: 'b', text: 'c' }
+  ]);
+
+  // O usuário tinha mudado o parágrafo: o plugin aborta com CONFLICT e manda
+  // o texto real. O daemon recalcula contra esse texto.
+  const conflict = store.ack(id, edit.id, {
+    ok: false,
+    error: 'O documento mudou',
+    result: { ok: false, code: 'CONFLICT', paragraphs: ['a', 'novo'] }
+  });
+  assert.equal(conflict.retried, true);
+  assert.equal(conflict.session.pending, 1);
+  assert.equal(conflict.session.sync.attempts, 1);
+
+  const retry = store.nextEdit(id);
+  assert.deepEqual(retry.operations, [
+    { op: 'setParagraph', index: 1, expect: 'novo', text: 'c' }
+  ]);
+
+  const done = store.ack(id, retry.id, {
+    ok: true,
+    result: { ok: true, code: 'OK', applied: 1, paragraphs: ['a', 'c'] }
+  });
+  assert.equal(done.session.sync, null);
+  assert.equal(done.session.pending, 0);
+});
+
+test('para de tentar depois do limite de conflitos', () => {
+  const store = new SessionStore({ maxSyncRetries: 1 });
+  const { id } = store.create({ filePath: '/tmp/limite.docx' });
+  store.registerPlugin(id, { paragraphs: ['a'] });
+  store.sync(id, { paragraphs: ['b'] });
+
+  const first = store.nextEdit(id);
+  const conflict = store.ack(id, first.id, {
+    ok: false,
+    result: { code: 'CONFLICT', paragraphs: ['outro'] }
+  });
+  assert.equal(conflict.retried, true);
+
+  const second = store.nextEdit(id);
+  const exhausted = store.ack(id, second.id, {
+    ok: false,
+    result: { code: 'CONFLICT', paragraphs: ['outro de novo'] }
+  });
+  assert.equal(exhausted.retried, false);
+  assert.equal(exhausted.session.pending, 0);
+  assert.equal(exhausted.session.sync.attempts, 1);
+});
+
+test('um sync mais novo substitui o que ainda não foi entregue', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/coalesce.docx' });
+  store.registerPlugin(id, { paragraphs: ['zero'] });
+
+  store.sync(id, { paragraphs: ['primeiro'] });
+  const latest = store.sync(id, { paragraphs: ['segundo'] });
+
+  assert.equal(latest.session.pending, 1);
+  const edit = store.nextEdit(id);
+  assert.deepEqual(edit.operations, [
+    { op: 'setParagraph', index: 0, expect: 'zero', text: 'segundo' }
+  ]);
+});
+
+test('sync vazio vira um parágrafo vazio (o editor não fica sem parágrafo)', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/vazio.docx' });
+  store.registerPlugin(id, { paragraphs: ['a'] });
+
+  const result = store.sync(id, { paragraphs: [] });
+  assert.equal(result.queued, true);
+  const edit = store.nextEdit(id);
+  assert.deepEqual(edit.operations, [
+    { op: 'setParagraph', index: 0, expect: 'a', text: '' }
+  ]);
+});
+
+test('edição avulsa que reporta o texto destrava um alvo pendente', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/destrava.docx' });
+
+  // O plugin conectou mas ainda não conseguiu ler o documento.
+  store.registerPlugin(id);
+  const pending = store.sync(id, { paragraphs: ['a', 'b'] });
+  assert.equal(pending.reason, 'waiting-for-plugin');
+
+  // Uma edição avulsa é aplicada e traz o texto real no ack.
+  store.queueEdit(id, [{ op: 'append', text: 'x' }]);
+  const edit = store.nextEdit(id);
+  const ack = store.ack(id, edit.id, {
+    ok: true,
+    result: { ok: true, paragraphs: ['a', 'x'] }
+  });
+
+  assert.equal(ack.retried, true);
+  assert.equal(ack.session.pending, 1);
+  const next = store.nextEdit(id);
+  assert.deepEqual(next.operations, [
+    { op: 'setParagraph', index: 1, expect: 'x', text: 'b' }
+  ]);
+});
+
+test('sync exige um array de textos', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/erro.docx' });
+  assert.throws(() => store.sync(id, { paragraphs: 'a' }), BadRequestError);
+});
+
+test('ack repetido é idempotente', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/idem.docx' });
+  store.registerPlugin(id, { paragraphs: ['a'] });
+  store.queueEdit(id, [{ op: 'append', text: 'b' }]);
+  const edit = store.nextEdit(id);
+
+  store.ack(id, edit.id, { ok: true });
+  const again = store.ack(id, edit.id, { ok: true });
+  assert.equal(again.alreadyApplied, true);
+  assert.equal(again.session.pending, 0);
+});

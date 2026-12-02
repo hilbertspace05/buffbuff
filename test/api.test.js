@@ -1,7 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from '../src/server.js';
 import { SessionStore } from '../src/sessions.js';
+import { makeDocx, paragraphXml } from './helpers/docx.js';
 
 let server;
 let base;
@@ -96,6 +100,133 @@ test('sessão inexistente, rota inexistente e JSON inválido', async () => {
   const invalid = await request('/v1/sessions', { method: 'POST', body: '{oops' });
   assert.equal(invalid.status, 400);
   assert.equal(invalid.body.error.code, 'BAD_REQUEST');
+});
+
+test('sync por parágrafos cria diff depois que o plugin conecta', async () => {
+  const created = await request('/v1/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ filePath: '/tmp/http-sync.docx', editor: 'onlyoffice' })
+  });
+  const id = created.body.session.id;
+
+  const synced = await request(`/v1/sessions/${id}/sync`, {
+    method: 'POST',
+    body: JSON.stringify({ paragraphs: ['Contrato', 'Valor: 1.500'] })
+  });
+  assert.equal(synced.status, 202);
+  assert.equal(synced.body.queued, false);
+  assert.equal(synced.body.reason, 'waiting-for-plugin');
+  assert.equal(synced.body.session.sync.target, 2);
+
+  const registered = await request(`/v1/sessions/${id}/plugin`, {
+    method: 'POST',
+    body: JSON.stringify({ paragraphs: ['Contrato', 'Valor: 1.000'] })
+  });
+  assert.equal(registered.body.session.pending, 1);
+
+  const next = await request(`/v1/sessions/${id}/next`);
+  assert.equal(next.body.edit.kind, 'sync');
+  assert.deepEqual(next.body.edit.operations, [
+    { op: 'setParagraph', index: 1, expect: 'Valor: 1.000', text: 'Valor: 1.500' }
+  ]);
+
+  const ack = await request(`/v1/sessions/${id}/ack`, {
+    method: 'POST',
+    body: JSON.stringify({
+      editId: next.body.edit.id,
+      ok: true,
+      result: { ok: true, code: 'OK', applied: 1, paragraphs: ['Contrato', 'Valor: 1.500'] }
+    })
+  });
+  assert.equal(ack.status, 200);
+  assert.equal(ack.body.session.pending, 0);
+  assert.equal(ack.body.session.sync, null);
+  assert.equal(ack.body.session.document.paragraphs, 2);
+});
+
+test('sync aceita .docx em base64 e por filePath', async () => {
+  const created = await request('/v1/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ filePath: '/tmp/http-docx.docx', editor: 'onlyoffice' })
+  });
+  const id = created.body.session.id;
+  await request(`/v1/sessions/${id}/plugin`, {
+    method: 'POST',
+    body: JSON.stringify({ paragraphs: ['antigo'] })
+  });
+
+  const docx = makeDocx(
+    [paragraphXml('primeiro'), paragraphXml('segundo'), paragraphXml('terceiro')].join('\n')
+  );
+  const base64 = await request(`/v1/sessions/${id}/sync`, {
+    method: 'POST',
+    body: JSON.stringify({ contentBase64: docx.toString('base64') })
+  });
+  assert.equal(base64.status, 202);
+  assert.equal(base64.body.queued, true);
+  assert.equal(base64.body.session.sync.target, 3);
+
+  const directory = await mkdtemp(join(tmpdir(), 'buffbuff-'));
+  try {
+    const path = join(directory, 'novo.docx');
+    await writeFile(path, makeDocx(paragraphXml('do arquivo')));
+    const fromFile = await request(`/v1/sessions/${id}/sync`, {
+      method: 'POST',
+      body: JSON.stringify({ filePath: path })
+    });
+    assert.equal(fromFile.status, 202);
+    assert.equal(fromFile.body.session.sync.target, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('state do plugin destrava um alvo que esperava a base', async () => {
+  const created = await request('/v1/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ filePath: '/tmp/http-state.docx', editor: 'onlyoffice' })
+  });
+  const id = created.body.session.id;
+
+  await request(`/v1/sessions/${id}/plugin`, {
+    method: 'POST',
+    body: JSON.stringify({ documentTitle: 'state.docx' })
+  });
+  const synced = await request(`/v1/sessions/${id}/sync`, {
+    method: 'POST',
+    body: JSON.stringify({ paragraphs: ['a', 'b'] })
+  });
+  assert.equal(synced.body.reason, 'waiting-for-plugin');
+
+  const state = await request(`/v1/sessions/${id}/state`, {
+    method: 'POST',
+    body: JSON.stringify({ paragraphs: ['a', 'x'] })
+  });
+  assert.equal(state.status, 200);
+  assert.equal(state.body.retried, true);
+  assert.equal(state.body.session.pending, 1);
+
+  const next = await request(`/v1/sessions/${id}/next`);
+  assert.deepEqual(next.body.edit.operations, [
+    { op: 'setParagraph', index: 1, expect: 'x', text: 'b' }
+  ]);
+});
+
+test('sync com arquivo inválido responde DOCX_INVALID', async () => {
+  const created = await request('/v1/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ filePath: '/tmp/http-invalido.docx', editor: 'onlyoffice' })
+  });
+  const id = created.body.session.id;
+
+  const response = await request(`/v1/sessions/${id}/sync`, {
+    method: 'POST',
+    body: JSON.stringify({
+      contentBase64: Buffer.from('isto não é um docx').toString('base64')
+    })
+  });
+  assert.equal(response.status, 422);
+  assert.equal(response.body.error.code, 'DOCX_INVALID');
 });
 
 test('lista editores e mostra quais são ao vivo', async () => {

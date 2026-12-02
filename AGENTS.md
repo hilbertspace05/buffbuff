@@ -31,17 +31,23 @@ e os testes; o que falta está em “Próximos passos”.
 src/
   cli.js          inicia o daemon
   server.js       API HTTP (sem dependências externas)
-  sessions.js     sessões, fila de edições e ack do plugin
+  sessions.js     sessões, fila, base de texto e rebase de conflitos
+  docx.js         leitor de .docx (zip + word/document.xml)
+  diff.js         diff de parágrafos -> operações
+  operations.js   validação das operações
+  text.js         normalização de texto (\r\n -> \n)
   adapters.js     matriz de editores + exceções
   errors.js       erros com código e status HTTP
 plugin/           plugin do ONLYOFFICE (HTML/JS puro)
+  core.js         comandos que rodam no contexto do editor (Office API)
+  plugin.js       painel, polling, dedupe e ack
   config.json
   index.html
-  plugin.js
   styles.css
 docs/
   architecture.md
   onlyoffice-plugin.md
+  matuta-integration.md
   editor-support.md
 examples/demo.js  exemplo de uso da API
 test/             testes com node:test
@@ -64,18 +70,27 @@ Não há dependências de runtime: o daemon usa só `node:http`, `node:crypto` e
 - `GET /v1/sessions`
 - `POST /v1/sessions` — `{ filePath, editor, title? }`
 - `GET /v1/sessions/:id`
+- `POST /v1/sessions/:id/sync` — estado desejado (`paragraphs` | `contentBase64` | `filePath`)
 - `POST /v1/sessions/:id/edits` — `{ operations: [...] }`
-- `POST /v1/sessions/:id/plugin` — registro do plugin
-- `POST /v1/sessions/:id/heartbeat`
+- `POST /v1/sessions/:id/plugin` — registro do plugin (`paragraphs?`)
+- `POST /v1/sessions/:id/heartbeat` — `paragraphs?`
+- `POST /v1/sessions/:id/state` — plugin reporta o texto atual
 - `GET /v1/sessions/:id/next` — plugin busca a próxima edição
-- `POST /v1/sessions/:id/ack` — plugin confirma `{ editId, ok, error? }`
+- `POST /v1/sessions/:id/ack` — plugin confirma `{ editId, ok, error?, result? }`
 
-Operações suportadas no draft:
+Operações suportadas:
 
 ```json
 { "op": "replace", "find": "1.500", "replace": "9.999", "matchCase": false }
 { "op": "append", "text": "Novo parágrafo" }
+{ "op": "setParagraph", "index": 2, "expect": "antigo", "text": "novo" }
+{ "op": "insertParagraph", "index": 3, "text": "no meio" }
+{ "op": "deleteParagraph", "index": 4, "expect": "some" }
 ```
+
+`index` é a posição entre os parágrafos de corpo (a mesma lista que o plugin
+enumera). O fluxo recomendado é `/sync`: o daemon lê o `.docx`, compara com o
+texto que o plugin reportou e gera as operações sozinho.
 
 ## Convenções
 
@@ -88,22 +103,21 @@ Operações suportadas no draft:
 
 ## Próximos passos (ordem sugerida)
 
-1. **Casamento de sessão:** hoje o plugin lista as sessões e o usuário escolhe.
+1. **Diff por run:** hoje a troca de texto de um parágrafo usa `SetText` e
+   perde negrito/itálico inline. Evoluir `diff.js`/`core.js` para operar em
+   runs ou em trechos do parágrafo.
+2. **Tabelas e cabeçalhos/rodapés:** o sync cobre só parágrafos de corpo.
+3. **Casamento de sessão:** hoje o plugin lista as sessões e o usuário escolhe.
    Melhor: o Matuta cria a sessão com um `code` curto e o plugin pede esse
-   código; ou o plugin lê o caminho do documento por uma API do ONLYOFFICE
-   (pesquisar `GetDocumentInfo` / metadados do Desktop Editors).
-2. **Autenticação local:** token por sessão (`x-buffbuff-token`) e CORS restrito.
-   Hoje a API não tem auth e aceita qualquer origem em localhost.
-3. **Operações mais ricas:** inserir no cursor, substituir por parágrafo,
-   aplicar diff do `.docx` (o Matuta já tem o diff pronto).
-4. **Idempotência/retry:** o plugin pode receber a mesma edição de novo após
-   timeout; usar `edit.id` para não aplicar duas vezes.
-5. **Fallback no cliente:** mapear `EDITOR_UNSUPPORTED` e `EDITOR_LOCKED` para
-   “Salvar como” no Matuta.
-6. **Word (opcional):** adaptador COM no Windows (`Word.Application`) atrás de
+   código; ou o plugin lê o caminho do documento por uma API do ONLYOFFICE.
+4. **Autenticação local:** token por sessão (`x-buffbuff-token`) e CORS restrito.
+5. **Persistência da fila:** sobreviver a reinício do daemon.
+6. **Fallback no cliente:** mapear `EDITOR_UNSUPPORTED`, `EDITOR_LOCKED` e
+   `DOCX_INVALID` para “Salvar como”/“mandar texto” no Matuta.
+7. **Word (opcional):** adaptador COM no Windows (`Word.Application`) atrás de
    uma flag, apenas como experimento; não é compatível com ONLYOFFICE.
-7. **Empacotamento do plugin:** gerar `.plugin` (zip) e documentar instalação
-   no Windows/macOS/Linux.
+8. **Empacotamento do plugin:** `npm run plugin:pack` já gera o `.plugin`;
+   falta instalação assistida.
 
 ## Testar o plugin manualmente
 
@@ -117,13 +131,20 @@ Operações suportadas no draft:
 3. Instale `plugin/` no ONLYOFFICE Desktop (ver `docs/onlyoffice-plugin.md`).
 4. Abra o documento no ONLYOFFICE e o plugin. Escolha a sessão e clique
    “Conectar”.
-5. Envie uma edição:
+5. Envie uma edição por operações:
    ```sh
    curl -s -X POST http://127.0.0.1:47123/v1/sessions/SEU_ID/edits \
      -H 'content-type: application/json' \
      -d '{"operations":[{"op":"append","text":"Veio do buffbuff"}]}'
    ```
-6. O texto deve aparecer no documento aberto, sem salvar em disco.
+   ou o estado inteiro (o daemon faz o diff):
+   ```sh
+   curl -s -X POST http://127.0.0.1:47123/v1/sessions/SEU_ID/sync \
+     -H 'content-type: application/json' \
+     -d '{"paragraphs":["Primeiro parágrafo","Veio do buffbuff"]}'
+   ```
+6. O texto deve aparecer no documento aberto, sem salvar em disco. O painel
+   mostra quantos parágrafos o plugin leu e o estado da fila.
 
 ## Não objetivos (por enquanto)
 

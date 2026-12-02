@@ -72,3 +72,11 @@ export class BadRequestError extends BuffbuffError {
     super(message, { code: 'BAD_REQUEST', status: 400, details });
   }
 }
+
+// O cliente mandou um arquivo que não é um .docx legível (zip quebrado, sem
+// word/document.xml, zip64, etc.). O fallback do cliente é mandar o texto.
+export class InvalidDocxError extends BuffbuffError {
+  constructor(message = 'O arquivo enviado não é um .docx válido.') {
+    super(message, { code: 'DOCX_INVALID', status: 422 });
+  }
+}

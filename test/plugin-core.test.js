@@ -1,0 +1,153 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { createOffice, appendTable, docTexts } from './helpers/fake-office.js';
+
+const CORE_SOURCE = readFileSync(new URL('../plugin/core.js', import.meta.url), 'utf8');
+
+function apply(office, edit) {
+  const sandbox = {
+    Api: office.Api,
+    Asc: { scope: { buffbuffEdit: edit } },
+    console
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(CORE_SOURCE, sandbox);
+  return sandbox.BuffbuffCore.officeApplyCommand();
+}
+
+test('troca o texto do parágrafo e devolve o estado final', () => {
+  const office = createOffice(['a', '1.500', 'c']);
+  const result = apply(office, {
+    operations: [{ op: 'setParagraph', index: 1, expect: '1.500', text: '9.999' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.applied, 1);
+  assert.deepEqual([...result.paragraphs], ['a', '9.999', 'c']);
+  assert.deepEqual(docTexts(office), ['a', '9.999', 'c']);
+});
+
+test('preserva quebra de linha dentro do parágrafo', () => {
+  const office = createOffice(['linha 1']);
+  const result = apply(office, {
+    operations: [
+      { op: 'setParagraph', index: 0, expect: 'linha 1', text: 'linha 1\nlinha 2' }
+    ]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual([...result.paragraphs], ['linha 1\nlinha 2']);
+  assert.deepEqual(docTexts(office), ['linha 1\nlinha 2']);
+});
+
+test('insere no meio copiando o estilo do parágrafo âncora', () => {
+  const office = createOffice(['a', 'c']);
+  office.doc.elements[1].style = { bold: true };
+
+  const result = apply(office, {
+    operations: [{ op: 'insertParagraph', index: 1, text: 'b' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'b', 'c']);
+  assert.equal(office.doc.elements[1].style.bold, true);
+});
+
+test('insere no fim quando o índice é o total de parágrafos', () => {
+  const office = createOffice(['a']);
+  const result = apply(office, {
+    operations: [{ op: 'insertParagraph', index: 1, text: 'fim' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'fim']);
+});
+
+test('remove parágrafo e mantém índices seguintes', () => {
+  const office = createOffice(['a', 'b', 'c']);
+  const result = apply(office, {
+    operations: [
+      { op: 'deleteParagraph', index: 1, expect: 'b' },
+      { op: 'setParagraph', index: 1, expect: 'c', text: 'C' }
+    ]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'C']);
+});
+
+test('não deixa o documento sem parágrafo nenhum', () => {
+  const office = createOffice(['só']);
+  const result = apply(office, {
+    operations: [{ op: 'deleteParagraph', index: 0, expect: 'só' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['']);
+});
+
+test('quantidade de parágrafos diferente da esperada também é conflito', () => {
+  const office = createOffice(['a', 'b']);
+  const result = apply(office, {
+    baseCount: 3,
+    operations: [{ op: 'setParagraph', index: 0, expect: 'a', text: 'A' }]
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'CONFLICT');
+  assert.deepEqual(docTexts(office), ['a', 'b']);
+});
+
+test('conflito aborta antes de tocar no documento', () => {
+  const office = createOffice(['a', 'mudou']);
+  const result = apply(office, {
+    operations: [
+      { op: 'setParagraph', index: 0, expect: 'a', text: 'A' },
+      { op: 'setParagraph', index: 1, expect: 'esperado', text: 'X' }
+    ]
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'CONFLICT');
+  assert.deepEqual([...result.paragraphs], ['a', 'mudou']);
+  assert.deepEqual(docTexts(office), ['a', 'mudou']);
+});
+
+test('append e replace continuam funcionando', () => {
+  const office = createOffice(['valor 1.500']);
+  const result = apply(office, {
+    operations: [
+      { op: 'replace', find: '1.500', replace: '9.999', matchCase: false },
+      { op: 'append', text: 'novo parágrafo' }
+    ]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['valor 9.999', 'novo parágrafo']);
+  assert.equal(office.doc.replaceCalls.length, 1);
+});
+
+test('ignora elementos que não são parágrafo ao indexar', () => {
+  const office = createOffice(['a', 'b']);
+  appendTable(office.doc, ['célula']);
+
+  const result = apply(office, {
+    operations: [{ op: 'setParagraph', index: 1, expect: 'b', text: 'B' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'B']);
+});
+
+test('officeReadCommand devolve o texto com quebras normalizadas', () => {
+  const office = createOffice(['linha 1\nlinha 2']);
+  const sandbox = { Api: office.Api, Asc: { scope: {} }, console };
+  vm.createContext(sandbox);
+  vm.runInContext(CORE_SOURCE, sandbox);
+
+  const result = sandbox.BuffbuffCore.officeReadCommand();
+  assert.equal(result.ok, true);
+  assert.deepEqual([...result.paragraphs], ['linha 1\nlinha 2']);
+});
