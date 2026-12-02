@@ -43,7 +43,9 @@ export function createOffice(initialTexts = []) {
       },
       GetText(options = {}) {
         const separator = options.NewLineSeparator ?? '\r';
-        return this.text.replace(/\n/g, separator);
+        // O ONLYOFFICE devolve o texto com o separador do parágrafo no fim;
+        // o .docx não inclui esse separador.
+        return this.text.replace(/\n/g, separator) + separator;
       },
       SetText(value) {
         this.text = String(value);

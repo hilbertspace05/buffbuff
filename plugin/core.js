@@ -12,6 +12,15 @@
 (function (root) {
   'use strict';
 
+  // O GetText do ONLYOFFICE devolve o separador do parágrafo no fim. O .docx
+  // (e o daemon) não incluem esse separador, então ele precisa sair antes de
+  // comparar/diferenciar; senão todo parágrafo parece diferente para sempre.
+  function cleanParagraphText(value) {
+    var text = String(value == null ? '' : value).replace(/\r\n?/g, '\n');
+    if (text.slice(-1) === '\n') text = text.slice(0, -1);
+    return text;
+  }
+
   // Lê os parágrafos de nível de corpo do documento.
   function officeReadCommand() {
     try {
@@ -25,8 +34,7 @@
           typeof element.GetClassType === 'function' &&
           element.GetClassType() === 'paragraph'
         ) {
-          var text = element.GetText({ NewLineSeparator: '\n' });
-          paragraphs.push(String(text == null ? '' : text).replace(/\r\n?/g, '\n'));
+          paragraphs.push(cleanParagraphText(element.GetText({ NewLineSeparator: '\n' })));
         }
       }
       return { ok: true, paragraphs: paragraphs };
@@ -95,8 +103,11 @@
     function readTexts(elements) {
       var texts = [];
       for (var index = 0; index < elements.length; index += 1) {
-        var text = elements[index].GetText({ NewLineSeparator: '\n' });
-        texts.push(String(text == null ? '' : text).replace(/\r\n?/g, '\n'));
+        var text = String(elements[index].GetText({ NewLineSeparator: '\n' }) || '');
+        text = text.replace(/\r\n?/g, '\n');
+        // Separador do parágrafo devolvido pelo GetText; o alvo não o tem.
+        if (text.slice(-1) === '\n') text = text.slice(0, -1);
+        texts.push(text);
       }
       return texts;
     }

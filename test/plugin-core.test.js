@@ -29,6 +29,19 @@ test('troca o texto do parágrafo e devolve o estado final', () => {
   assert.deepEqual(docTexts(office), ['a', '9.999', 'c']);
 });
 
+test('descarta o separador de parágrafo que o GetText devolve no fim', () => {
+  const target = "Deixa na soleira um copo d'água — e o sal.";
+  const office = createOffice([target]);
+
+  const result = apply(office, {
+    baseCount: 1,
+    operations: [{ op: 'setParagraph', index: 0, expect: target, text: target }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual([...result.paragraphs], [target]);
+});
+
 test('preserva quebra de linha dentro do parágrafo', () => {
   const office = createOffice(['linha 1']);
   const result = apply(office, {
