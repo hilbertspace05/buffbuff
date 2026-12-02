@@ -516,6 +516,14 @@
   // documento; o pareamento começa quando o conteúdo do documento está pronto.
   Asc.plugin.init = () => {
     log('Plugin iniciado (sistema).');
+    // Rede de segurança: se o evento onDocumentContentReady não chegar (ou
+    // chegar antes do info do documento), tenta parear assim que houver um
+    // título de documento.
+    setTimeout(() => {
+      if (!state.connected && documentTitle()) {
+        loadSessions({ auto: true }).catch((error) => log(error.message));
+      }
+    }, 1500);
   };
 
   Asc.plugin.event_onDocumentContentReady = () => {
