@@ -48,11 +48,17 @@
     if (!statsEl || !session) return;
     const paragraphs = session.document?.paragraphs;
     const pending = session.pending ?? 0;
-    const target = session.sync?.target;
+    const sync = session.sync;
     const parts = [];
     parts.push(paragraphs == null ? 'texto do editor ainda não lido' : `${paragraphs} parágrafo(s)`);
     parts.push(`${pending} na fila`);
-    if (target != null) parts.push(`alvo com ${target} parágrafo(s)`);
+    if (sync?.target != null) {
+      parts.push(
+        sync.staged
+          ? `proposta de ${sync.target} parágrafo(s), aguardando aceite`
+          : `alvo com ${sync.target} parágrafo(s)`
+      );
+    }
     if (session.lastResult?.code === 'CONFLICT') parts.push('última edição conflitou');
     statsEl.textContent = parts.join(' · ');
   }
