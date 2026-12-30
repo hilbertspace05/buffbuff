@@ -31,6 +31,31 @@ test('startBridge sobe, responde /health e encerra', async () => {
   }
 });
 
+test('proposeDocx guarda o rascunho e só o commit o entrega', async () => {
+  const bridge = await startBridge({ port: 0 });
+
+  try {
+    const session = bridge.store.create({ filePath: '/tmp/rascunho.docx', editor: 'onlyoffice' });
+    bridge.store.registerPlugin(session.id, { paragraphs: ['antigo'] });
+
+    const docx = makeDocx([paragraphXml('antigo'), paragraphXml('novo')].join('\n'));
+    const proposed = bridge.proposeDocx(session.id, docx);
+    assert.equal(proposed.reason, 'staged');
+    assert.equal(proposed.session.pending, 0);
+    assert.equal(bridge.store.nextEdit(session.id), null);
+
+    const committed = bridge.commit(session.id);
+    assert.equal(committed.queued, true);
+    const edit = bridge.store.nextEdit(session.id);
+    assert.equal(edit.kind, 'sync');
+
+    bridge.discard(session.id);
+    assert.equal(bridge.store.get(session.id).sync, null);
+  } finally {
+    await bridge.close();
+  }
+});
+
 test('startBridge devolve erro claro quando a porta está ocupada', async () => {
   const first = await startBridge({ port: 0 });
 

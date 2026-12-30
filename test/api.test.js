@@ -212,6 +212,42 @@ test('state do plugin destrava um alvo que esperava a base', async () => {
   ]);
 });
 
+test('proposta, commit e descarte pela API', async () => {
+  const created = await request('/v1/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ filePath: '/tmp/http-proposta.docx', editor: 'onlyoffice' })
+  });
+  const id = created.body.session.id;
+
+  await request(`/v1/sessions/${id}/plugin`, {
+    method: 'POST',
+    body: JSON.stringify({ paragraphs: ['Contrato', 'Valor: 1.000'] })
+  });
+
+  const proposed = await request(`/v1/sessions/${id}/propose`, {
+    method: 'POST',
+    body: JSON.stringify({ paragraphs: ['Contrato', 'Valor: 1.500'], source: 'matuta' })
+  });
+  assert.equal(proposed.status, 202);
+  assert.equal(proposed.body.queued, false);
+  assert.equal(proposed.body.reason, 'staged');
+  assert.equal(proposed.body.session.sync.staged, true);
+  assert.equal((await request(`/v1/sessions/${id}/next`)).status, 204);
+
+  const committed = await request(`/v1/sessions/${id}/commit`, { method: 'POST' });
+  assert.equal(committed.status, 200);
+  assert.equal(committed.body.session.sync.staged, false);
+  const next = await request(`/v1/sessions/${id}/next`);
+  assert.equal(next.status, 200);
+  assert.equal(next.body.edit.kind, 'sync');
+
+  const discarded = await request(`/v1/sessions/${id}/discard`, { method: 'POST' });
+  assert.equal(discarded.status, 200);
+  assert.equal(discarded.body.session.sync, null);
+  // A edição já tinha sido entregue ao plugin; descartar não a recolhe.
+  assert.equal(discarded.body.session.pending, 1);
+});
+
 test('sync com arquivo inválido responde DOCX_INVALID', async () => {
   const created = await request('/v1/sessions', {
     method: 'POST',

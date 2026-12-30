@@ -172,6 +172,31 @@ export function createServer({ store = new SessionStore(), version = VERSION } =
           );
         }
 
+        // Proposta: guarda o estado desejado sem entregar nada ao editor. O
+        // Matuta usa isto enquanto a edição ainda é um rascunho não aprovado.
+        if (req.method === 'POST' && action === 'propose') {
+          const body = await readJson(req);
+          assertLiveEditor(store.get(id).editor);
+          const paragraphs = await paragraphsFromBody(body);
+          return sendJson(
+            res,
+            202,
+            store.propose(id, { paragraphs, source: body.source || 'client' })
+          );
+        }
+
+        // Aceite da proposta: a partir daqui o diff pode ir ao editor.
+        if (req.method === 'POST' && action === 'commit') {
+          assertLiveEditor(store.get(id).editor);
+          return sendJson(res, 200, store.commit(id));
+        }
+
+        // Recusa: esquece a proposta sem tocar no documento aberto.
+        if (req.method === 'POST' && action === 'discard') {
+          assertLiveEditor(store.get(id).editor);
+          return sendJson(res, 200, store.discard(id));
+        }
+
         if (req.method === 'GET' && action === 'next') {
           assertLiveEditor(store.get(id).editor);
           const edit = store.nextEdit(id);

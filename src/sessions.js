@@ -11,6 +11,11 @@
 // (o estado que o cliente quer). Se o plugin ainda não conectou, o alvo fica
 // guardado e a primeira leitura do documento dispara o diff — assim o cliente
 // pode editar antes de abrir o painel do plugin.
+//
+// Nem todo alvo pode ir para o editor na hora: o Matuta mantém as edições num
+// rascunho até a pessoa aprovar. Por isso existe `propose` (guarda o alvo como
+// proposta, sem entregar nada) e `commit`/`discard` (aceite/recusa). O `sync`
+// continua sendo o caminho imediato, para quando a decisão já foi tomada.
 
 import { randomUUID } from 'node:crypto';
 import { BadRequestError, SessionNotFoundError } from './errors.js';
@@ -82,7 +87,8 @@ export class SessionStore {
             target: session.syncTarget.length,
             requestedAt: session.syncAt,
             source: session.syncSource,
-            attempts: session.syncAttempts
+            attempts: session.syncAttempts,
+            staged: session.syncApproved === false
           }
         : null,
       applied: session.applied.length,
@@ -127,7 +133,9 @@ export class SessionStore {
       syncTarget: null,
       syncAt: null,
       syncSource: null,
-      syncAttempts: 0
+      syncAttempts: 0,
+      // `false` = alvo é só uma proposta e não pode ir ao editor ainda.
+      syncApproved: true
     };
     this.sessions.set(session.id, session);
     return this.view(session);
@@ -201,27 +209,112 @@ export class SessionStore {
   }
 
   // Recebe o estado desejado (normalmente vindo de um .docx editado pelo
-  // Matuta) e transforma em operações contra o último texto conhecido.
+  // Matuta) e transforma em operações contra o último texto conhecido. Só use
+  // quando a edição já foi aceita: o alvo vai para o editor na hora.
   sync(id, { paragraphs, source = 'client' } = {}) {
     assertParagraphs(paragraphs);
     const session = this.getOrThrow(id);
     const now = this.now();
 
+    this.setSyncTarget(session, paragraphs, now, { source, approved: true });
+
+    const edit = session.paragraphs ? this.queueSyncEdit(session, now, 0) : null;
+    this.refreshStatus(session, now);
+
+    return this.syncOutcome(session, edit);
+  }
+
+  // Guarda o estado desejado como proposta. Nada é enfileirado nem entregue ao
+  // editor enquanto o cliente não chamar `commit` — é o caminho para edições
+  // que ainda estão em rascunho e podem ser descartadas.
+  propose(id, { paragraphs, source = 'client' } = {}) {
+    assertParagraphs(paragraphs);
+    const session = this.getOrThrow(id);
+    const now = this.now();
+
+    this.setSyncTarget(session, paragraphs, now, { source, approved: false });
+    this.refreshStatus(session, now);
+
+    const changed = Boolean(session.syncTarget);
+    return {
+      session: this.view(session),
+      queued: false,
+      changed,
+      reason: changed ? 'staged' : 'no-changes',
+      edit: null
+    };
+  }
+
+  // Aceite da proposta: agora sim o alvo pode virar operações e ir ao editor.
+  commit(id) {
+    const session = this.getOrThrow(id);
+    const now = this.now();
+
+    if (!session.syncTarget) {
+      this.refreshStatus(session, now);
+      return {
+        session: this.view(session),
+        queued: false,
+        changed: false,
+        reason: 'no-proposal',
+        edit: null
+      };
+    }
+
+    session.syncApproved = true;
+    session.syncAttempts = 0;
+    const edit = this.reconcileSync(session, now, { countAttempt: false });
+    this.refreshStatus(session, now);
+
+    return this.syncOutcome(session, edit);
+  }
+
+  // Recusa da proposta: o alvo é esquecido sem tocar no documento aberto.
+  discard(id) {
+    const session = this.getOrThrow(id);
+    const now = this.now();
+    const had = Boolean(session.syncTarget);
+
+    // Só dá para retirar o que ainda não foi entregue; uma edição que já está
+    // no editor não tem como ser desfeita por aqui.
+    this.dropUndeliveredSync(session);
+    this.clearSync(session);
+    this.refreshStatus(session, now);
+
+    return {
+      session: this.view(session),
+      discarded: had,
+      changed: false,
+      reason: had ? null : 'no-proposal',
+      edit: null
+    };
+  }
+
+  // Esquece só o que ainda é proposta. Serve para quando o cliente abandona o
+  // rascunho (troca de conversa): uma edição já aceita continua na fila, para
+  // o documento aberto não ficar defasado.
+  discardStaged(id) {
+    const session = this.getOrThrow(id);
+    if (session.syncApproved !== false) return null;
+    return this.discard(id);
+  }
+
+  setSyncTarget(session, paragraphs, now, { source, approved }) {
     // Um documento vazio no ONLYOFFICE ainda tem um parágrafo vazio. Sem isso
     // o alvo `[]` nunca bateria com o texto real (`[""]`) e ficaria tentando.
     session.syncTarget = normalizeParagraphs(paragraphs.length ? paragraphs : ['']);
     session.syncAt = now;
     session.syncSource = String(source || 'client');
     session.syncAttempts = 0;
+    session.syncApproved = Boolean(approved);
     session.updatedAt = now;
 
     // Um alvo mais novo substitui sincronizações que ainda não foram
     // entregues. As já entregues terminam antes para não aplicar estado velho.
     this.dropUndeliveredSync(session);
+  }
 
-    const edit = session.paragraphs ? this.queueSyncEdit(session, now, 0) : null;
-    this.refreshStatus(session, now);
-
+  syncOutcome(session, edit) {
     let reason = null;
     if (!edit) {
       if (!session.paragraphs) reason = 'waiting-for-plugin';
@@ -328,6 +421,8 @@ export class SessionStore {
   // plugin conecta, reporta estado ou detecta conflito.
   reconcileSync(session, now, { countAttempt = true } = {}) {
     if (!session.syncTarget || !session.paragraphs) return false;
+    // Proposta ainda não aceita: o editor não pode receber nada.
+    if (session.syncApproved === false) return false;
 
     if (sameParagraphs(session.paragraphs, session.syncTarget)) {
       this.clearSync(session);
@@ -353,6 +448,7 @@ export class SessionStore {
 
   queueSyncEdit(session, now, attempt) {
     if (!session.syncTarget || !session.paragraphs) return null;
+    if (session.syncApproved === false) return null;
     if (session.queue.some((edit) => edit.kind === 'sync')) return null;
 
     const operations = diffParagraphs(session.paragraphs, session.syncTarget);
@@ -412,6 +508,7 @@ export class SessionStore {
     session.syncAt = null;
     session.syncSource = null;
     session.syncAttempts = 0;
+    session.syncApproved = true;
   }
 
   refreshStatus(session, now) {

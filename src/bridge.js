@@ -9,7 +9,9 @@
 //   const { startBridge } = require('buffbuff/embed');
 //   const bridge = await startBridge();     // 127.0.0.1:47123
 //   const session = bridge.store.create({ filePath, editor: 'onlyoffice' });
-//   bridge.syncDocx(session.id, docxBytes); // extrai e faz o diff
+//   bridge.proposeDocx(session.id, rascunhoBytes); // guarda, não aplica
+//   bridge.commit(session.id);                     // aceite: aplica
+//   bridge.syncDocx(session.id, docxBytes);        // já aceito: aplica na hora
 //
 // O `npm start` do repositório usa a mesma função e serve só para
 // desenvolvimento/teste do plugin.
@@ -45,10 +47,32 @@ export async function startBridge({
 
     // Atalho para o Matuta: recebe o .docx (Buffer/Uint8Array) e faz o diff
     // com a mesma extração usada pelo plugin. Evita mandar `paragraphs` com
-    // uma lista que inclua tabelas/caixas de texto.
+    // uma lista que inclua tabelas/caixas de texto. É o caminho imediato:
+    // use só depois do aceite (no saveDocument).
     syncDocx(sessionId, bytes, source = 'matuta') {
       const paragraphs = readDocxParagraphs(bytes);
       return store.sync(sessionId, { paragraphs, source });
+    },
+
+    // Rascunho ainda não aprovado: guarda o estado desejado sem entregar nada
+    // ao editor. `commit(sessionId)` aplica; `discard(sessionId)` esquece.
+    proposeDocx(sessionId, bytes, source = 'matuta') {
+      const paragraphs = readDocxParagraphs(bytes);
+      return store.propose(sessionId, { paragraphs, source });
+    },
+
+    commit(sessionId) {
+      return store.commit(sessionId);
+    },
+
+    discard(sessionId) {
+      return store.discard(sessionId);
+    },
+
+    // Igual a `discard`, mas só age sobre propostas ainda não aceitas. Útil
+    // quando o cliente abandona o rascunho sem recusar uma edição já salva.
+    discardStaged(sessionId) {
+      return store.discardStaged(sessionId);
     },
 
     close() {

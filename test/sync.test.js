@@ -165,6 +165,94 @@ test('sync exige um array de textos', () => {
   assert.throws(() => store.sync(id, { paragraphs: 'a' }), BadRequestError);
 });
 
+test('proposta fica parada até o commit e não vaza para o editor', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/proposta.docx' });
+  store.registerPlugin(id, { paragraphs: ['a', 'b'] });
+
+  const proposed = store.propose(id, { paragraphs: ['a', 'c'], source: 'matuta' });
+  assert.equal(proposed.queued, false);
+  assert.equal(proposed.reason, 'staged');
+  assert.equal(proposed.session.pending, 0);
+  assert.equal(proposed.session.sync.target, 2);
+  assert.equal(proposed.session.sync.staged, true);
+
+  // Nem a entrega nem uma nova leitura do documento podem furar o bloqueio.
+  assert.equal(store.nextEdit(id), null);
+  store.reportState(id, ['a', 'b']);
+  assert.equal(store.nextEdit(id), null);
+  assert.equal(store.get(id).pending, 0);
+
+  const committed = store.commit(id);
+  assert.equal(committed.queued, true);
+  assert.equal(committed.session.sync.staged, false);
+  assert.equal(committed.session.pending, 1);
+  assert.deepEqual(store.nextEdit(id).operations, [
+    { op: 'setParagraph', index: 1, expect: 'b', text: 'c' }
+  ]);
+});
+
+test('nova proposta substitui a anterior e o commit aplica só a última', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/proposta-2.docx' });
+  store.registerPlugin(id, { paragraphs: ['zero'] });
+
+  store.propose(id, { paragraphs: ['primeiro'] });
+  const latest = store.propose(id, { paragraphs: ['segundo'] });
+  assert.equal(latest.session.sync.target, 1);
+  assert.equal(latest.session.pending, 0);
+
+  assert.equal(store.commit(id).queued, true);
+  assert.deepEqual(store.nextEdit(id).operations, [
+    { op: 'setParagraph', index: 0, expect: 'zero', text: 'segundo' }
+  ]);
+});
+
+test('descartar a proposta não altera o documento nem a fila', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/descarte.docx' });
+  store.registerPlugin(id, { paragraphs: ['original'] });
+
+  store.propose(id, { paragraphs: ['rascunho'], source: 'matuta' });
+  const discarded = store.discard(id);
+  assert.equal(discarded.discarded, true);
+  assert.equal(discarded.session.sync, null);
+  assert.equal(discarded.session.pending, 0);
+
+  assert.equal(store.commit(id).reason, 'no-proposal');
+  assert.equal(store.nextEdit(id), null);
+});
+
+test('sync imediato depois de uma proposta vale como aceite', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/aceite.docx' });
+  store.registerPlugin(id, { paragraphs: ['a'] });
+
+  store.propose(id, { paragraphs: ['b'] });
+  const applied = store.sync(id, { paragraphs: ['b'] });
+  assert.equal(applied.queued, true);
+  assert.equal(applied.session.sync.staged, false);
+  assert.deepEqual(store.nextEdit(id).operations, [
+    { op: 'setParagraph', index: 0, expect: 'a', text: 'b' }
+  ]);
+});
+
+test('discardStaged esquece a proposta mas não uma edição já aceita', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/abandono.docx' });
+  store.registerPlugin(id, { paragraphs: ['a'] });
+
+  store.propose(id, { paragraphs: ['b'] });
+  const staged = store.discardStaged(id);
+  assert.equal(staged.discarded, true);
+  assert.equal(store.get(id).sync, null);
+
+  store.sync(id, { paragraphs: ['c'] });
+  assert.equal(store.discardStaged(id), null);
+  assert.equal(store.get(id).sync.staged, false);
+  assert.equal(store.nextEdit(id).kind, 'sync');
+});
+
 test('ack repetido é idempotente', () => {
   const store = new SessionStore();
   const { id } = store.create({ filePath: '/tmp/idem.docx' });
