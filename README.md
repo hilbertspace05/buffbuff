@@ -38,8 +38,14 @@ sistema de arquivos, e ler/gravar o arquivo aberto é justamente o que não
 funciona. O desenho é:
 
 ```
-Matuta edita o .docx com a biblioteca de docx
-        │  POST /v1/sessions/:id/sync   { contentBase64 | paragraphs | filePath }
+Matuta edita o .docx (rascunho, ainda não aprovado)
+        │  POST /v1/sessions/:id/propose   { contentBase64 | paragraphs | filePath }
+        ▼
+ponte: guarda o alvo como proposta — nada vai ao editor
+        │
+        │  a pessoa clica em Salvar
+        │  POST /v1/sessions/:id/sync      (aceite, caminho imediato)
+        │  ou POST /v1/sessions/:id/commit (aplica a proposta guardada)
         ▼
 Matuta (main) — ponte embutida em src/bridge.js
         │  extrai os parágrafos do .docx (zip + XML, sem dependências)
@@ -56,16 +62,19 @@ documento aberto, atualizado ao vivo, em uma única chamada
 ponte atualiza a base e libera a próxima sincronização
 ```
 
-Três detalhes importantes:
+Quatro detalhes importantes:
 
 1. **Quem faz o diff é a ponte.** O Matuta só precisa entregar o estado novo
    (o `.docx` em base64, um array de parágrafos ou uma cópia em disco). O
    cliente não precisa montar operações.
-2. **O texto do editor é a base.** Quando o plugin conecta ele reporta o texto
+2. **Nada é aplicado antes do aceite.** Enquanto a edição é rascunho, ela fica
+   como *proposta* na ponte. O documento aberto só muda no `sync`/`commit`
+   (Salvar); no `discard` (Descartar) a proposta é esquecida sem tocar em nada.
+3. **O texto do editor é a base.** Quando o plugin conecta ele reporta o texto
    atual. Se o usuário mexeu no documento, o plugin detecta o conflito e a
    ponte recalcula o diff a partir do estado real em vez de aplicar índices
    velhos.
-3. **Não grave no arquivo aberto.** Mande bytes (`contentBase64`) ou um
+4. **Não grave no arquivo aberto.** Mande bytes (`contentBase64`) ou um
    `.docx` separado. O `filePath` do `/sync` deve ser uma cópia, nunca o
    arquivo que o ONLYOFFICE está editando; depois de aplicado, o editor é a
    fonte da verdade.
@@ -85,8 +94,14 @@ const { startBridge } = require('buffbuff/embed');
 const bridge = await startBridge(); // 127.0.0.1:47123
 const session = bridge.store.create({ filePath, editor: 'onlyoffice', title });
 
-// depois de editar o .docx com a biblioteca:
-bridge.syncDocx(session.id, docxBytes);
+// enquanto a edição é rascunho: guarda sem aplicar no documento aberto
+bridge.proposeDocx(session.id, docxBytes);
+
+// a pessoa aceitou (Salvar): aí sim o editor recebe o diff
+bridge.syncDocx(session.id, docxBytes); // ou bridge.commit(session.id)
+
+// a pessoa recusou (Descartar): esquece a proposta
+bridge.discard(session.id);
 ```
 
 O plugin só precisa que a porta `47123` esteja aberta. Para desenvolver o
@@ -147,7 +162,10 @@ inicie o **buffbuff**. `npm run plugin:pack` gera o `buffbuff.plugin` (zip).
 - `GET /v1/sessions`
 - `POST /v1/sessions` — `{ filePath, editor, title? }`
 - `GET /v1/sessions/:id`
-- `POST /v1/sessions/:id/sync` — estado desejado do documento (ver abaixo)
+- `POST /v1/sessions/:id/sync` — estado desejado já aceito (aplica na hora)
+- `POST /v1/sessions/:id/propose` — estado desejado como proposta (não aplica)
+- `POST /v1/sessions/:id/commit` — aceite da proposta
+- `POST /v1/sessions/:id/discard` — recusa: esquece a proposta
 - `POST /v1/sessions/:id/edits` — `{ operations: [...] }` (operações prontas)
 - `POST /v1/sessions/:id/plugin` — registro do plugin (`paragraphs?`)
 - `POST /v1/sessions/:id/heartbeat` — `paragraphs?`
@@ -155,9 +173,9 @@ inicie o **buffbuff**. `npm run plugin:pack` gera o `buffbuff.plugin` (zip).
 - `GET /v1/sessions/:id/next` — plugin busca a próxima edição
 - `POST /v1/sessions/:id/ack` — plugin confirma `{ editId, ok, error?, result? }`
 
-### `POST /v1/sessions/:id/sync`
+### `POST /v1/sessions/:id/sync`, `/propose`, `/commit` e `/discard`
 
-Aceita uma das três formas:
+`sync` e `propose` aceitam uma das três formas:
 
 ```json
 { "paragraphs": ["parágrafo 1", "parágrafo 2"] }
@@ -165,11 +183,12 @@ Aceita uma das três formas:
 { "filePath": "/tmp/copia-editada.docx" }
 ```
 
-`source` é opcional (texto livre para diagnóstico). A resposta (`202`):
+`source` é opcional (texto livre para diagnóstico). A resposta de `sync`
+(`202`):
 
 ```json
 {
-  "session": { "pending": 1, "document": { "paragraphs": 42 }, "sync": { "target": 43 } },
+  "session": { "pending": 1, "document": { "paragraphs": 42 }, "sync": { "target": 43, "staged": false } },
   "queued": true,
   "changed": true,
   "reason": null,
@@ -177,12 +196,20 @@ Aceita uma das três formas:
 }
 ```
 
+`propose` devolve o mesmo formato com `queued: false` e `reason: "staged"`:
+o alvo fica guardado, mas nada vai ao editor. `commit` (200) libera a proposta
+e devolve o resultado como um `sync`. `discard` (200) apaga a proposta
+(`discarded: true`) sem tocar no documento; uma edição já entregue ao plugin
+não é recolhida.
+
 - `queued: false` + `reason: "waiting-for-plugin"` — o plugin ainda não leu o
   documento; o alvo fica guardado e o diff é feito quando ele conectar.
 - `queued: false` + `reason: "delivery-in-progress"` — já existe uma
   sincronização na mão do plugin; o alvo novo é aplicado logo depois do ack.
 - `queued: false` + `reason: "no-changes"` — o documento já está no estado
   desejado.
+- `queued: false` + `reason: "staged"` — é uma proposta; use `/commit` quando
+  a pessoa aceitar.
 - Se outra sincronização chegar antes da anterior ser entregue, a mais nova
   substitui a antiga (o documento sempre converge para o último estado).
 - Se o plugin detectar que o documento mudou (`CONFLICT`), ele confirma com o

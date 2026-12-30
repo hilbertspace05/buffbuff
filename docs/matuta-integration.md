@@ -50,7 +50,10 @@ O `startBridge()` devolve:
   store,       // SessionStore: criação de sessão + sync direto
   url,         // http://127.0.0.1:47123
   port, host,
-  syncDocx(sessionId, bytes, source), // atalho: .docx -> diff
+  syncDocx(sessionId, bytes, source),    // aceite: .docx -> diff -> editor
+  proposeDocx(sessionId, bytes, source), // rascunho: guarda sem aplicar
+  commit(sessionId),                     // aceite da proposta
+  discard(sessionId),                    // recusa: esquece a proposta
   close()      // encerra o servidor
 }
 ```
@@ -73,7 +76,17 @@ Chamar de novo para o mesmo `filePath` devolve a mesma sessão. O plugin lê o
 se houver só uma sessão, conecta nela. Use o basename em `title` para o caso
 de haver mais de um documento aberto.
 
-## 2. Depois de editar, sincronizar
+## 2. Editar o rascunho: propor, aceitar ou descartar
+
+O Matuta não grava nem aplica uma edição no documento aberto enquanto a pessoa
+não aprova. Por isso a ponte separa **proposta** de **aceite**:
+
+- `propose` guarda o estado desejado, mas **não entrega nada ao editor**;
+- `commit` libera a proposta (o diff vai para o plugin);
+- `discard` esquece a proposta sem tocar no documento.
+
+`sync` continua existindo para o caso em que a decisão já foi tomada (o aceite):
+é o caminho imediato.
 
 ### Opção A: mandar o `.docx` (recomendado)
 
@@ -81,12 +94,20 @@ O próprio buffbuff extrai os parágrafos com a mesma regra do plugin. Use o
 buffer que o Matuta já gera com JSZip + `draft.xml`:
 
 ```js
-// dentro do fluxo de editDocument/saveDocument, sem gravar em disco:
+// no editDocument, com o rascunho ainda não aprovado, sem gravar em disco:
 const zip = await JSZip.loadAsync(draft.buffer);
 zip.file('word/document.xml', draft.xml);
 const out = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 
-buffbuff.syncDocx(session.id, out, 'matuta');
+buffbuff.proposeDocx(session.id, out, 'matuta'); // guarda, não aplica
+
+// no saveDocument (a pessoa clicou em Salvar):
+buffbuff.syncDocx(session.id, out, 'matuta');   // aceite: aplica na hora
+// ou, se o alvo já foi proposto e não há bytes novos:
+buffbuff.commit(session.id);
+
+// no discardDocument:
+buffbuff.discard(session.id);
 ```
 
 Ou o arquivo salvo:
@@ -99,7 +120,7 @@ buffbuff.syncDocx(session.id, bytes, 'matuta');
 ### Opção B: mandar só os parágrafos
 
 ```js
-buffbuff.store.sync(session.id, {
+buffbuff.store.propose(session.id, {
   paragraphs,           // array de strings, na ordem do documento
   source: 'matuta'
 });
@@ -114,27 +135,35 @@ extrai com a mesma definição usada pelo plugin.
 ### Opção C: HTTP (se preferir não usar o `store` direto)
 
 ```js
-await fetch(`http://127.0.0.1:${buffbuff.port}/v1/sessions/${session.id}/sync`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ contentBase64: out.toString('base64'), source: 'matuta' })
-});
+const base = `http://127.0.0.1:${buffbuff.port}/v1/sessions/${session.id}`;
+const body = JSON.stringify({ contentBase64: out.toString('base64'), source: 'matuta' });
+
+await fetch(`${base}/propose`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+await fetch(`${base}/commit`, { method: 'POST' });    // aceite
+await fetch(`${base}/discard`, { method: 'POST' });   // recusa
 ```
 
-Aceita `contentBase64`, `paragraphs` ou `filePath`. Se usar `filePath`, grave
-num temporário e renomeie (`rename` é atômico), para a ponte nunca ler um
-`.docx` pela metade.
+`propose` e `sync` aceitam `contentBase64`, `paragraphs` ou `filePath`. Se usar
+`filePath`, grave num temporário e renomeie (`rename` é atômico), para a ponte
+nunca ler um `.docx` pela metade.
 
 ## 3. O que acontece depois
 
-1. A ponte guarda o alvo e, se o plugin já reportou o texto atual, gera as
-   operações na hora.
-2. O plugin busca a edição (polling de ~800 ms), confere o texto e aplica.
-3. O plugin confirma com o texto final; a ponte atualiza a base.
+1. No rascunho, `propose` só guarda o alvo; o plugin não recebe nada.
+2. No aceite (`sync`/`commit`), a ponte transforma o alvo em operações e
+   enfileira.
+3. O plugin busca a edição (polling de ~800 ms), confere o texto e aplica.
+4. O plugin confirma com o texto final; a ponte atualiza a base.
 
 Se o plugin ainda não estava conectado, o alvo fica guardado e vira diff
 quando o painel conectar. Não precisa reenviar. Se já havia uma sincronização
 na mão do plugin, a nova é aplicada logo depois do ack.
+
+Uma proposta nova substitui a anterior. `discard` só consegue retirar o que
+ainda não foi entregue: depois que o plugin aplicou, não há como desfazer pelo
+buffbuff. Ao abandonar o rascunho sem decidir (troca de conversa), use
+`discardStaged`: ele esquece só propostas não aceitas e deixa uma sincronização
+já aceita terminar.
 
 ## Conflitos
 
@@ -150,11 +179,13 @@ novo.
 
 ## Quando sincronizar
 
-- Depois de aplicar uma edição no rascunho (para o texto aparecer no editor
-  aberto) e/ou depois do salvamento.
-- Se o Matuta editar várias vezes em sequência, pode mandar todas: a ponte
-  substitui as sincronizações que ainda não foram entregues, então o documento
-  converge para o último estado.
+- `propose` a cada edição no rascunho (o documento aberto continua intocado).
+- `sync`/`commit` quando a pessoa aceitar (Salvar). Só aí o texto aparece no
+  editor aberto.
+- `discard` quando a pessoa recusar: a proposta é esquecida e nada é aplicado.
+- Se o Matuta editar várias vezes em sequência, pode propor todas: a ponte
+  substitui as propostas e as sincronizações ainda não entregues, então o
+  documento converge para o último estado aceito.
 - Para mostrar o estado na interface, consulte `GET /v1/sessions/:id` ou
   `buffbuff.store.get(session.id)`:
 
@@ -164,7 +195,7 @@ novo.
     "status": "pending",
     "pending": 1,
     "document": { "paragraphs": 42, "syncedAt": 1764700000000 },
-    "sync": { "target": 43, "attempts": 0 },
+    "sync": { "target": 43, "attempts": 0, "staged": true },
     "lastResult": { "ok": true, "code": "OK", "applied": 2 }
   }
 }

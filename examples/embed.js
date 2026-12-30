@@ -17,7 +17,7 @@ try {
     title: 'contrato.docx'
   });
 
-  const queued = bridge.store.sync(session.id, {
+  const proposed = bridge.store.propose(session.id, {
     paragraphs: [
       'CONTRATO DE PRESTAÇÃO DE SERVIÇOS',
       'Valor: 9.999',
@@ -27,7 +27,11 @@ try {
   });
 
   console.log('sessão:', session.id);
-  console.log('sync enfileirado:', queued.queued, queued.reason || '');
+  console.log('proposta guardada (nada aplicado):', proposed.reason, proposed.session.sync);
+
+  // Só no aceite a proposta vira edição de verdade.
+  const committed = bridge.store.commit(session.id);
+  console.log('aceite enfileirado:', committed.queued, committed.reason || '');
 } finally {
   await bridge.close();
   console.log('ponte encerrada');

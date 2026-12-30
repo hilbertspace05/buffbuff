@@ -43,7 +43,8 @@ try {
 
     // 1b) Caminho "Matuta": manda o estado desejado do documento e deixa a
     // ponte calcular o diff. No uso real seria o .docx editado em base64.
-    const synced = await api(`/v1/sessions/${sessionId}/sync`, {
+    // Primeiro como proposta (rascunho): nada vai ao editor aberto.
+    const proposed = await api(`/v1/sessions/${sessionId}/propose`, {
       method: 'POST',
       body: JSON.stringify({
         paragraphs: [
@@ -54,7 +55,11 @@ try {
         source: 'demo'
       })
     });
-    console.log('sync:', synced.status, synced.data);
+    console.log('proposta:', proposed.status, proposed.data);
+
+    // 1c) A pessoa aceitou: libera a proposta para o plugin.
+    const committed = await api(`/v1/sessions/${sessionId}/commit`, { method: 'POST' });
+    console.log('aceite:', committed.status, committed.data);
   }
 
   // 2) Word: o caso de exceção. O cliente deve cair no fallback "salvar cópia".

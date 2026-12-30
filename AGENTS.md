@@ -82,7 +82,10 @@ Não há dependências de runtime: a ponte usa só `node:http`, `node:crypto` et
 - `GET /v1/sessions`
 - `POST /v1/sessions` — `{ filePath, editor, title? }`
 - `GET /v1/sessions/:id`
-- `POST /v1/sessions/:id/sync` — estado desejado (`paragraphs` | `contentBase64` | `filePath`)
+- `POST /v1/sessions/:id/sync` — estado desejado já aceito (aplica na hora)
+- `POST /v1/sessions/:id/propose` — estado desejado como proposta (não aplica)
+- `POST /v1/sessions/:id/commit` — aceite da proposta
+- `POST /v1/sessions/:id/discard` — recusa: esquece a proposta
 - `POST /v1/sessions/:id/edits` — `{ operations: [...] }`
 - `POST /v1/sessions/:id/plugin` — registro do plugin (`paragraphs?`)
 - `POST /v1/sessions/:id/heartbeat` — `paragraphs?`
@@ -101,8 +104,9 @@ Operações suportadas:
 ```
 
 `index` é a posição entre os parágrafos de corpo (a mesma lista que o plugin
-enumera). O fluxo recomendado é `/sync`: a ponte lê o `.docx`, compara com o
-texto que o plugin reportou e gera as operações sozinho.
+enumera). O fluxo recomendado é `/propose` enquanto a edição é rascunho e
+`/sync` (ou `/commit`) só no aceite: a ponte lê o `.docx`, compara com o
+texto que o plugin reportou e gera as operações sozinha.
 
 ## Convenções
 
@@ -115,8 +119,9 @@ texto que o plugin reportou e gera as operações sozinho.
 
 ## Próximos passos (ordem sugerida)
 
-1. **Ligar a ponte no Matuta:** chamar `startBridge()` no main do Electron e
-   `bridge.syncDocx()` depois de cada edição. É o que tira o `npm start` do
+1. **Ligar a ponte no Matuta:** chamar `startBridge()` no main do Electron,
+   `bridge.proposeDocx()` a cada edição e `bridge.syncDocx()`/`commit()` só no
+   aceite (`discard()` quando a pessoa recusar). É o que tira o `npm start` do
    fluxo de produção (ver `docs/matuta-integration.md`).
 2. **Diff por run:** hoje a troca de texto de um parágrafo usa `SetText` e
    perde negrito/itálico inline. Evoluir `diff.js`/`core.js` para operar em

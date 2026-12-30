@@ -25,7 +25,8 @@ separado, não é serviço do sistema e não precisa de `npm start`; o CLI em
 - Mantém **sessões**: `documento X aberto no editor Y`.
 - Mantém uma **fila de edições** por sessão.
 - Mantém o **texto de referência** do documento (o último estado que o plugin
-  reportou) e o **alvo** pedido pelo cliente (`syncTarget`).
+  reportou) e o **alvo** pedido pelo cliente (`syncTarget`), que pode estar
+  *proposto* (não entregue) ou *aceito*.
 - Sabe ler `.docx` (`docx.js`, zip + `word/document.xml`) e transformar
   diferenças em operações (`diff.js`).
 - Expõe uma API HTTP para o plugin e uma API direta (`bridge.store`) para o
@@ -65,13 +66,20 @@ diálogo de “Salvar como” do Matuta).
 ## Fluxo 1: sincronização por estado (recomendado)
 
 ```
-Matuta edita o .docx (biblioteca de docx)
-  bridge.syncDocx(sessionId, bytes)   // ou POST /v1/sessions/:id/sync
+Matuta edita o .docx (rascunho, ainda não aprovado)
+  bridge.proposeDocx(sessionId, bytes)  // ou POST /v1/sessions/:id/propose
         │
         ▼
 ponte (dentro do Matuta)
   - extrai os parágrafos (docx.js) ou recebe o array pronto
-  - guarda como `syncTarget`
+  - guarda como `syncTarget` com `staged: true`
+  - NÃO enfileira nada: o documento aberto continua intocado
+        │
+        │  a pessoa aceita (Salvar)
+        │  bridge.syncDocx(sessionId, bytes) / bridge.commit(sessionId)
+        │  ou POST /v1/sessions/:id/{sync,commit}
+        ▼
+ponte
   - se ainda não tem base (plugin não conectou), espera
   - senão: diff(base, alvo) -> operações
         │
@@ -91,6 +99,10 @@ plugin: POST /ack { ok, result: { paragraphs } }
         ▼
 ponte: atualiza a base; se o alvo ainda não bate, recalcula
 ```
+
+Se a pessoa descartar (`bridge.discard(sessionId)` /
+`POST /v1/sessions/:id/discard`), a proposta é esquecida e nada é aplicado. Um
+alvo proposto nunca é entregue; só `sync`/`commit` liberam a entrega.
 
 Se o plugin ainda não conectou, o alvo fica guardado. Quando ele conecta e
 manda o texto atual, a ponte faz o diff na hora — dá para editar no Matuta
@@ -121,6 +133,8 @@ ponte: remove da fila, registra em applied
 
 - `paragraphs` — último texto que o plugin reportou (base do diff).
 - `syncTarget` — estado desejado pelo cliente.
+- `syncApproved` — `false` enquanto o alvo é só uma proposta; nesse estado
+  nenhuma edição de sincronização é enfileirada (`propose` → `commit`).
 - `syncAttempts` — quantas vezes a ponte já recalculou por conflito.
 
 Quando o plugin aplica uma edição, ele confere cada `expect` **antes** de
