@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createOffice, appendTable, docTexts } from './helpers/fake-office.js';
-
 const CORE_SOURCE = readFileSync(new URL('../plugin/core.js', import.meta.url), 'utf8');
 
 function loadCore(office) {
@@ -202,4 +201,34 @@ test('officeApplyCommand funciona isolado como no callCommand', () => {
 
   assert.equal(result.ok, true);
   assert.deepEqual(docTexts(office), ['a', 'B']);
+});
+
+// Regressão: o GetText prefixa "1.\t"/"•\t" nos parágrafos de lista, mas esse
+// prefixo não existe no texto do .docx (`w:numPr`). Sem desligar `Numbering`,
+// cada salvamento vira um diff com centenas de parágrafos "alterados".
+test('officeReadCommand ignora o número/marcador automático do parágrafo', () => {
+  const office = createOffice(['texto']);
+  office.appendNumberedParagraph('1.', 'item numerado');
+  office.appendNumberedParagraph('•', 'item com marcador');
+
+  const core = loadCore(office).BuffbuffCore;
+  const result = core.officeReadCommand();
+
+  assert.equal(result.ok, true);
+  assert.deepEqual([...result.paragraphs], ['texto', 'item numerado', 'item com marcador']);
+});
+
+test('apply casa o expect do parágrafo numerado sem o número automático', () => {
+  const office = createOffice(['a']);
+  office.appendNumberedParagraph('2.', 'item antigo');
+
+  const result = apply(office, {
+    baseCount: 2,
+    operations: [{ op: 'setParagraph', index: 1, expect: 'item antigo', text: 'item novo' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'OK');
+  assert.deepEqual([...result.paragraphs], ['a', 'item novo']);
+  assert.deepEqual(docTexts(office), ['a', 'item novo']);
 });

@@ -33,19 +33,26 @@ export function createOffice(initialTexts = []) {
     }
   };
 
-  const paragraph = (text = '', style = { bold: false }) => {
+  const paragraph = (text = '', style = { bold: false }, numbering = null) => {
     const node = {
       type: 'paragraph',
       text,
       style,
+      numbering,
       GetClassType() {
         return 'paragraph';
       },
       GetText(options = {}) {
         const separator = options.NewLineSeparator ?? '\r';
+        // O ONLYOFFICE inclui a numeração/marcador da lista por padrão
+        // (`Numbering` default true), mas o .docx guarda isso fora do texto.
+        const prefix =
+          this.numbering && options.Numbering !== false
+            ? `${this.numbering.marker}\t`
+            : '';
         // O ONLYOFFICE devolve o texto com o separador do parágrafo no fim;
         // o .docx não inclui esse separador.
-        return this.text.replace(/\n/g, separator) + separator;
+        return prefix + this.text.replace(/\n/g, separator) + separator;
       },
       SetText(value) {
         this.text = String(value);
@@ -56,7 +63,11 @@ export function createOffice(initialTexts = []) {
         return this;
       },
       Copy() {
-        return paragraph(this.text, { ...this.style });
+        return paragraph(
+          this.text,
+          { ...this.style },
+          this.numbering ? { ...this.numbering } : null
+        );
       },
       Delete() {
         const index = doc.elements.indexOf(this);
@@ -71,6 +82,13 @@ export function createOffice(initialTexts = []) {
     doc.elements.push(paragraph(text));
   }
 
+  // Parágrafo de lista: `marker` é o que o GetText prefixa ("1.", "•").
+  function appendNumberedParagraph(marker, text) {
+    const node = paragraph(text, { bold: false }, { marker });
+    doc.elements.push(node);
+    return node;
+  }
+
   const Api = {
     GetDocument() {
       return doc;
@@ -80,7 +98,7 @@ export function createOffice(initialTexts = []) {
     }
   };
 
-  return { doc, Api };
+  return { doc, Api, appendNumberedParagraph };
 }
 
 // Um elemento que não é parágrafo, para garantir que o core filtre por

@@ -33,7 +33,16 @@
           typeof element.GetClassType === 'function' &&
           element.GetClassType() === 'paragraph'
         ) {
-          paragraphs.push(cleanParagraphText(element.GetText({ NewLineSeparator: '\n' })));
+          // `Numbering` vem ligado por padrão e faz o GetText prefixar "1.\t"
+          // ou "•\t" nos parágrafos de lista. O .docx guarda a numeração fora
+          // do texto (`w:numPr`), então o leitor da ponte não vê esse prefixo.
+          // Sem desligar aqui, todo parágrafo numerado entra no diff como se
+          // tivesse mudado.
+          paragraphs.push(
+            cleanParagraphText(
+              element.GetText({ NewLineSeparator: '\n', Numbering: false })
+            )
+          );
         }
       }
       return { ok: true, paragraphs: paragraphs };
@@ -102,7 +111,11 @@
     function readTexts(elements) {
       var texts = [];
       for (var index = 0; index < elements.length; index += 1) {
-        var text = String(elements[index].GetText({ NewLineSeparator: '\n' }) || '');
+        // Mesma regra da leitura: sem o número/marcador automático, que não
+        // existe no texto do .docx.
+        var text = String(
+          elements[index].GetText({ NewLineSeparator: '\n', Numbering: false }) || ''
+        );
         text = text.replace(/\r\n?/g, '\n');
         // Separador do parágrafo devolvido pelo GetText; o alvo não o tem.
         if (text.slice(-1) === '\n') text = text.slice(0, -1);

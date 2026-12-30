@@ -137,6 +137,14 @@ Os parágrafos são enumerados com `ApiDocument.GetElementsCount()` +
 Essa é a mesma definição usada pelo leitor de `.docx` da ponte (parágrafos
 filhos diretos de `<w:body>`), então os índices batem.
 
+O texto é lido com `GetText({ NewLineSeparator: '\n', Numbering: false })`.
+O `Numbering` vem **ligado** por padrão e faria o editor devolver `"1.\t"` ou
+`"•\t"` nos parágrafos de lista. O `.docx` guarda a numeração fora do texto
+(`w:numPr`), então o leitor da ponte não vê esse prefixo; sem desligar o
+`Numbering`, todo parágrafo numerado entra no diff como “alterado” (e a
+sincronização nunca converge, porque o prefixo continua lá depois do
+`SetText`).
+
 ### Idempotência
 
 O plugin guarda os ids de edições já aplicadas em memória e em `localStorage`.
