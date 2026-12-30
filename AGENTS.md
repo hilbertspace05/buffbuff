@@ -84,6 +84,10 @@ Não há dependências de runtime: a ponte usa só `node:http`, `node:crypto` et
 - `GET /v1/sessions/:id`
 - `POST /v1/sessions/:id/sync` — estado desejado já aceito (aplica na hora)
 - `POST /v1/sessions/:id/propose` — estado desejado como proposta (não aplica)
+
+`sync` e `propose` aceitam `replacements: [{ find, replace, matchCase? }]`
+além do texto: é o plano B para o que não aparece como parágrafo no editor
+(caixa de texto/forma), aplicado com `SearchAndReplace`.
 - `POST /v1/sessions/:id/commit` — aceite da proposta
 - `POST /v1/sessions/:id/discard` — recusa: esquece a proposta
 - `POST /v1/sessions/:id/edits` — `{ operations: [...] }`
@@ -103,10 +107,11 @@ Operações suportadas:
 { "op": "deleteParagraph", "index": 4, "expect": "some" }
 ```
 
-`index` é a posição entre os parágrafos de corpo (a mesma lista que o plugin
-enumera). O fluxo recomendado é `/propose` enquanto a edição é rascunho e
-`/sync` (ou `/commit`) só no aceite: a ponte lê o `.docx`, compara com o
-texto que o plugin reportou e gera as operações sozinha.
+`index` é a posição entre os parágrafos que o plugin enumera — corpo e
+células de tabela, na ordem do documento. O fluxo recomendado é `/propose`
+enquanto a edição é rascunho e `/sync` (ou `/commit`) só no aceite: a ponte lê
+o `.docx`, compara com o texto que o plugin reportou e gera as operações
+sozinha.
 
 ## Convenções
 
@@ -126,7 +131,9 @@ texto que o plugin reportou e gera as operações sozinha.
 2. **Diff por run:** hoje a troca de texto de um parágrafo usa `SetText` e
    perde negrito/itálico inline. Evoluir `diff.js`/`core.js` para operar em
    runs ou em trechos do parágrafo.
-3. **Tabelas e cabeçalhos/rodapés:** o sync cobre só parágrafos de corpo.
+3. **Cabeçalhos/rodapés e notas:** o diff cobre corpo e células de tabela;
+   caixa de texto/forma vai pelo plano B de substituição, mas cabeçalho e
+   rodapé ainda não entram.
 4. **Casamento de sessão:** o plugin já casa pelo `documentTitle`/basename ou
    pela única sessão. Falta um código curto para desempatar duas sessões com o
    mesmo nome; ou ler o caminho do documento por uma API do ONLYOFFICE.

@@ -112,3 +112,16 @@ function normalizeOperation(operation, position) {
       throw invalid(position, `operação desconhecida "${String(operation.op)}"`);
   }
 }
+
+// Substituições de texto usadas como plano B: valem para o que não aparece na
+// lista de parágrafos do editor (caixa de texto/forma). Entram depois das
+// operações por índice e não participam da simulação.
+export function normalizeReplacements(replacements) {
+  if (replacements == null) return [];
+  if (!Array.isArray(replacements)) {
+    throw new BadRequestError('"replacements" deve ser uma lista.');
+  }
+  return replacements.map((replacement, position) =>
+    normalizeOperation({ ...(replacement || {}), op: 'replace' }, position)
+  );
+}

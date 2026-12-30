@@ -265,3 +265,97 @@ test('ack repetido é idempotente', () => {
   assert.equal(again.alreadyApplied, true);
   assert.equal(again.session.pending, 0);
 });
+
+// Plano B: texto em caixa de texto/forma não entra na lista de parágrafos do
+// editor; viaja como substituição junto da edição aceita.
+test('substituição pendente enfileira edição mesmo sem mudança de parágrafo', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/caixa.docx' });
+  store.registerPlugin(id, { paragraphs: ['a', ''] });
+
+  const result = store.sync(id, {
+    paragraphs: ['a', ''],
+    replacements: [{ find: 'Placas completa', replace: 'Placas completas', matchCase: true }]
+  });
+  assert.equal(result.queued, true);
+  assert.equal(result.fallback.replacements, 1);
+  assert.equal(result.fallback.skipped, 0);
+
+  const edit = store.nextEdit(id);
+  assert.equal(edit.kind, 'sync');
+  assert.deepEqual(edit.operations, [
+    { op: 'replace', find: 'Placas completa', replace: 'Placas completas', matchCase: true }
+  ]);
+
+  const ack = store.ack(id, edit.id, {
+    ok: true,
+    result: { ok: true, code: 'OK', applied: 1, paragraphs: ['a', ''] }
+  });
+  assert.equal(ack.session.pending, 0);
+  assert.equal(ack.session.sync, null);
+});
+
+test('proposta guarda a substituição e o commit a entrega', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/caixa-staged.docx' });
+  store.registerPlugin(id, { paragraphs: ['a'] });
+
+  const proposed = store.propose(id, {
+    paragraphs: ['a'],
+    replacements: [{ find: 'antes', replace: 'depois' }]
+  });
+  assert.equal(proposed.reason, 'staged');
+  assert.equal(proposed.fallback.replacements, 1);
+  assert.equal(store.nextEdit(id), null);
+
+  const committed = store.commit(id);
+  assert.equal(committed.queued, true);
+  const edit = store.nextEdit(id);
+  assert.deepEqual(edit.operations, [{ op: 'replace', find: 'antes', replace: 'depois', matchCase: false }]);
+});
+
+test('descartar a proposta esquece as substituições', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/caixa-discard.docx' });
+  store.registerPlugin(id, { paragraphs: ['a'] });
+
+  store.propose(id, {
+    paragraphs: ['b'],
+    replacements: [{ find: 'antes', replace: 'depois' }]
+  });
+  const discarded = store.discard(id);
+  assert.equal(discarded.discarded, true);
+  assert.equal(store.get(id).sync, null);
+  assert.equal(store.nextEdit(id), null);
+});
+
+test('plugin antigo que conecta depois cai para a lista só do corpo', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/antigo-tabela.docx' });
+
+  // Proposta feita antes do plugin: alvo completo (com tabela) e alternativa
+  // só do corpo.
+  store.sync(id, { paragraphs: ['a', 't1', 'b'], body: ['a', 'b'] });
+
+  // O plugin antigo conecta e reporta só o corpo: a ponte troca para a lista
+  // que ele entende em vez de acusar conflito. Como a mudança era só na
+  // tabela, não sobra nada para ele aplicar.
+  store.registerPlugin(id, { paragraphs: ['a', 'b'] });
+  const session = store.get(id);
+  assert.equal(session.sync, null);
+  assert.equal(session.pending, 0);
+});
+
+test('plugin antigo ainda recebe as mudanças fora da tabela', () => {
+  const store = new SessionStore();
+  const { id } = store.create({ filePath: '/tmp/antigo-misto.docx' });
+
+  store.sync(id, { paragraphs: ['A', 't1', 'b'], body: ['A', 'b'] });
+  store.registerPlugin(id, { paragraphs: ['a', 'b'] });
+
+  const edit = store.nextEdit(id);
+  assert.equal(edit.kind, 'sync');
+  assert.deepEqual(edit.operations, [
+    { op: 'setParagraph', index: 0, expect: 'a', text: 'A' }
+  ]);
+});

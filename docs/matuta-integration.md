@@ -127,10 +127,11 @@ buffbuff.store.propose(session.id, {
 ```
 
 **Atenção:** o `readDocument` do Matuta percorre todos os `w:p`, incluindo
-parágrafos dentro de tabelas e caixas de texto. O ONLYOFFICE enumera só os
-parágrafos de corpo. Se mandar `paragraphs` com a lista do Matuta, os índices
-podem desalinhar. Por isso a opção A (`.docx`) é a recomendada: o buffbuff
-extrai com a mesma definição usada pelo plugin.
+caixas de texto. O ONLYOFFICE enumera corpo e células de tabela, na mesma ordem
+do leitor da ponte, mas não o texto dentro de formas. Se mandar `paragraphs`
+com a lista do Matuta, os índices podem desalinhar. Por isso a opção A
+(`.docx`) é a recomendada: o buffbuff extrai com a mesma definição usada pelo
+plugin e manda as caixas de texto como `replacements` (plano B).
 
 ### Opção C: HTTP (se preferir não usar o `store` direto)
 
@@ -217,4 +218,6 @@ novo.
 - Autenticação (token por sessão) — qualquer processo local fala com a ponte.
 - Casamento automático sessão ↔ documento; hoje o usuário escolhe a sessão no
   painel do plugin.
-- Sync de tabelas/cabeçalhos/rodapés e formatação inline dentro do parágrafo.
+- Cabeçalhos, rodapés e notas no sync; formatação inline dentro do parágrafo.
+  (Tabelas já entram pelo diff por parágrafo; caixa de texto/forma vai pelo
+  plano B de substituição.)

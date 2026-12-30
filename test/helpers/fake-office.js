@@ -1,10 +1,12 @@
 // Dublê mínimo da Office API para testar plugin/core.js em Node.
+//
+// O documento e cada célula de tabela são "conteúdos" (ApiDocumentContent):
+// uma lista de elementos que pode ter parágrafos e tabelas aninhadas. É essa
+// mesma forma que o plugin percorre no editor.
 
-export function createOffice(initialTexts = []) {
-  const doc = {
+function createContent() {
+  return {
     elements: [],
-    replaceCalls: [],
-
     GetElementsCount() {
       return this.elements.length;
     },
@@ -15,77 +17,152 @@ export function createOffice(initialTexts = []) {
       return this.elements.indexOf(element);
     },
     AddElement(position, element) {
+      element.owner = this;
       this.elements.splice(position, 0, element);
       return true;
     },
     Push(element) {
+      element.owner = this;
       this.elements.push(element);
-      return true;
-    },
-    SearchAndReplace(properties) {
-      this.replaceCalls.push(properties);
-      for (const element of this.elements) {
-        if (element.type === 'paragraph') {
-          element.text = element.text.split(properties.searchString).join(properties.replaceString);
-        }
-      }
       return true;
     }
   };
+}
 
-  const paragraph = (text = '', style = { bold: false }, numbering = null) => {
-    const node = {
-      type: 'paragraph',
-      text,
-      style,
-      numbering,
-      GetClassType() {
-        return 'paragraph';
+function createParagraph(text = '', style = { bold: false }, numbering = null) {
+  return {
+    type: 'paragraph',
+    text,
+    style,
+    numbering,
+    owner: null,
+    GetClassType() {
+      return 'paragraph';
+    },
+    GetText(options = {}) {
+      const separator = options.NewLineSeparator ?? '\r';
+      // O ONLYOFFICE inclui a numeração/marcador da lista por padrão
+      // (`Numbering` default true), mas o .docx guarda isso fora do texto.
+      const prefix =
+        this.numbering && options.Numbering !== false
+          ? `${this.numbering.marker}\t`
+          : '';
+      // O ONLYOFFICE devolve o texto com o separador do parágrafo no fim;
+      // o .docx não inclui esse separador.
+      return prefix + this.text.replace(/\n/g, separator) + separator;
+    },
+    SetText(value) {
+      this.text = String(value);
+      return this;
+    },
+    AddText(value) {
+      this.text += String(value);
+      return this;
+    },
+    Copy() {
+      return createParagraph(
+        this.text,
+        { ...this.style },
+        this.numbering ? { ...this.numbering } : null
+      );
+    },
+    Delete() {
+      const list = this.owner && this.owner.elements;
+      const index = list ? list.indexOf(this) : -1;
+      if (index >= 0) list.splice(index, 1);
+      return true;
+    }
+  };
+}
+
+function createTable(rows = []) {
+  const rowNodes = rows.map((cells) => {
+    const cellNodes = cells.map((value) => {
+      const content = createContent();
+      const texts = Array.isArray(value) ? value : [value];
+      for (const text of texts) content.Push(createParagraph(String(text ?? '')));
+      return {
+        type: 'cell',
+        content,
+        GetContent() {
+          return this.content;
+        }
+      };
+    });
+    return {
+      type: 'row',
+      cells: cellNodes,
+      GetCellsCount() {
+        return this.cells.length;
       },
-      GetText(options = {}) {
-        const separator = options.NewLineSeparator ?? '\r';
-        // O ONLYOFFICE inclui a numeração/marcador da lista por padrão
-        // (`Numbering` default true), mas o .docx guarda isso fora do texto.
-        const prefix =
-          this.numbering && options.Numbering !== false
-            ? `${this.numbering.marker}\t`
-            : '';
-        // O ONLYOFFICE devolve o texto com o separador do parágrafo no fim;
-        // o .docx não inclui esse separador.
-        return prefix + this.text.replace(/\n/g, separator) + separator;
-      },
-      SetText(value) {
-        this.text = String(value);
-        return this;
-      },
-      AddText(value) {
-        this.text += String(value);
-        return this;
-      },
-      Copy() {
-        return paragraph(
-          this.text,
-          { ...this.style },
-          this.numbering ? { ...this.numbering } : null
-        );
-      },
-      Delete() {
-        const index = doc.elements.indexOf(this);
-        if (index >= 0) doc.elements.splice(index, 1);
-        return true;
+      GetCell(index) {
+        return this.cells[index];
       }
     };
-    return node;
+  });
+
+  return {
+    type: 'table',
+    rows: rowNodes,
+    GetClassType() {
+      return 'table';
+    },
+    GetRowsCount() {
+      return this.rows.length;
+    },
+    GetRow(index) {
+      return this.rows[index];
+    }
+  };
+}
+
+function replaceIn(content, properties) {
+  for (const element of content.elements) {
+    if (element.type === 'paragraph') {
+      element.text = element.text
+        .split(properties.searchString)
+        .join(properties.replaceString);
+      continue;
+    }
+    if (element.type === 'table') {
+      for (const row of element.rows) {
+        for (const cell of row.cells) replaceIn(cell.content, properties);
+      }
+    }
+  }
+}
+
+function textsFrom(content) {
+  const texts = [];
+  for (const element of content.elements) {
+    if (element.type === 'paragraph') {
+      texts.push(element.text.replace(/\r\n?/g, '\n'));
+      continue;
+    }
+    if (element.type === 'table') {
+      for (const row of element.rows) {
+        for (const cell of row.cells) texts.push(...textsFrom(cell.content));
+      }
+    }
+  }
+  return texts;
+}
+
+export function createOffice(initialTexts = []) {
+  const doc = createContent();
+  doc.replaceCalls = [];
+  doc.SearchAndReplace = function SearchAndReplace(properties) {
+    this.replaceCalls.push(properties);
+    replaceIn(this, properties);
+    return true;
   };
 
-  for (const text of initialTexts) {
-    doc.elements.push(paragraph(text));
-  }
+  for (const text of initialTexts) doc.Push(createParagraph(text));
 
   // Parágrafo de lista: `marker` é o que o GetText prefixa ("1.", "•").
   function appendNumberedParagraph(marker, text) {
-    const node = paragraph(text, { bold: false }, { marker });
-    doc.elements.push(node);
+    const node = createParagraph(text, { bold: false }, { marker });
+    doc.Push(node);
     return node;
   }
 
@@ -94,33 +171,23 @@ export function createOffice(initialTexts = []) {
       return doc;
     },
     CreateParagraph() {
-      return paragraph('');
+      return createParagraph('');
     }
   };
 
   return { doc, Api, appendNumberedParagraph };
 }
 
-// Um elemento que não é parágrafo, para garantir que o core filtre por
-// GetClassType() em vez de usar a posição crua.
-export function appendTable(doc, texts = []) {
-  const table = {
-    type: 'table',
-    GetClassType() {
-      return 'table';
-    },
-    cells: texts.map((text) => ({
-      GetText() {
-        return text;
-      }
-    }))
-  };
-  doc.elements.push(table);
+// Uma tabela com linhas/células. `rows` pode ser uma lista de textos (uma
+// linha só) ou uma lista de linhas; cada célula aceita um texto ou uma lista
+// de parágrafos.
+export function appendTable(content, rows = []) {
+  const normalized = rows.every((row) => typeof row === 'string') ? [rows] : rows;
+  const table = createTable(normalized);
+  content.Push(table);
   return table;
 }
 
 export function docTexts(office) {
-  return office.doc.elements
-    .filter((element) => element.type === 'paragraph')
-    .map((element) => element.text.replace(/\r\n?/g, '\n'));
+  return textsFrom(office.doc);
 }

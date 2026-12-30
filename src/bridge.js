@@ -18,7 +18,8 @@
 
 import { createServer } from './server.js';
 import { SessionStore } from './sessions.js';
-import { readDocxParagraphs } from './docx.js';
+import { readDocxDocument } from './docx.js';
+import { readOriginalDocument, docxSyncPayload } from './fallback.js';
 import { BridgePortInUseError } from './errors.js';
 import { VERSION } from './version.js';
 
@@ -38,6 +39,32 @@ export async function startBridge({
   const actualPort = address && typeof address === 'object' ? address.port : port;
   let closing = null;
 
+  // O documento original (caixas de texto inclusive) sai do arquivo em disco
+  // quando a primeira proposta chega — antes de qualquer Salvar. Um plugin
+  // conectado de versão antiga só reporta parágrafos de corpo; nesse caso a
+  // leitura cai no modo antigo, para os índices não desalinharem.
+  function payloadFor(sessionId, bytes) {
+    const session = store.getOrThrow(sessionId);
+    if (session.originalDocument === undefined) {
+      session.originalDocument = readOriginalDocument(session.filePath);
+    }
+
+    const document = readDocxDocument(bytes);
+    let includeTables = true;
+    if (Array.isArray(session.paragraphs)) {
+      const oldPlugin =
+        session.paragraphs.length === document.body.length &&
+        document.paragraphs.length !== document.body.length;
+      if (oldPlugin) includeTables = false;
+    }
+
+    const payload = docxSyncPayload(bytes, {
+      baseline: session.originalDocument ? session.originalDocument.box : null,
+      includeTables
+    });
+    return { ...payload, mode: includeTables ? 'full' : 'body-only' };
+  }
+
   return {
     server,
     store,
@@ -50,15 +77,13 @@ export async function startBridge({
     // uma lista que inclua tabelas/caixas de texto. É o caminho imediato:
     // use só depois do aceite (no saveDocument).
     syncDocx(sessionId, bytes, source = 'matuta') {
-      const paragraphs = readDocxParagraphs(bytes);
-      return store.sync(sessionId, { paragraphs, source });
+      return store.sync(sessionId, { ...payloadFor(sessionId, bytes), source });
     },
 
     // Rascunho ainda não aprovado: guarda o estado desejado sem entregar nada
     // ao editor. `commit(sessionId)` aplica; `discard(sessionId)` esquece.
     proposeDocx(sessionId, bytes, source = 'matuta') {
-      const paragraphs = readDocxParagraphs(bytes);
-      return store.propose(sessionId, { paragraphs, source });
+      return store.propose(sessionId, { ...payloadFor(sessionId, bytes), source });
     },
 
     commit(sessionId) {

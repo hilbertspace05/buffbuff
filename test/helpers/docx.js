@@ -27,6 +27,21 @@ export function makeDocx(bodyXml, { deflate = true } = {}) {
   );
 }
 
+// Parágrafo de corpo com uma caixa de texto/forma dentro. O texto da caixa não
+// é exposto pelo plugin como parágrafo: é o caso do plano B por substituição.
+export function textBoxXml(text) {
+  return `    <w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData><w:txbxContent>
+      <w:p><w:r><w:t>${escapeXml(text)}</w:t></w:r></w:p>
+    </w:txbxContent></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
+// Tabela simples: `rows` é uma lista de linhas e cada célula é um texto.
+export function tableXml(rows = []) {
+  const cell = (text) => `<w:tc><w:p><w:r><w:t>${escapeXml(text)}</w:t></w:r></w:p></w:tc>`;
+  const body = rows.map((row) => `<w:tr>${row.map(cell).join('')}</w:tr>`).join('');
+  return `    <w:tbl>${body}</w:tbl>`;
+}
+
 export function escapeXml(value) {
   return String(value)
     .replace(/&/g, '&amp;')

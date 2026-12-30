@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestError, SessionNotFoundError } from './errors.js';
 import { getEditor } from './adapters.js';
 import { diffParagraphs } from './diff.js';
-import { normalizeOperations } from './operations.js';
+import { normalizeOperations, normalizeReplacements } from './operations.js';
 import { normalizeParagraphs, sameParagraphs } from './text.js';
 
 // Se o plugin pegou uma edição e não confirmou (travou, fechou), ela volta a
@@ -88,7 +88,10 @@ export class SessionStore {
             requestedAt: session.syncAt,
             source: session.syncSource,
             attempts: session.syncAttempts,
-            staged: session.syncApproved === false
+            staged: session.syncApproved === false,
+            replacements: session.syncReplacements.length,
+            skipped: session.syncSkipped,
+            mode: session.syncMode
           }
         : null,
       applied: session.applied.length,
@@ -135,7 +138,16 @@ export class SessionStore {
       syncSource: null,
       syncAttempts: 0,
       // `false` = alvo é só uma proposta e não pode ir ao editor ainda.
-      syncApproved: true
+      syncApproved: true,
+      // Substituições para o que não aparece como parágrafo no editor
+      // (caixa de texto): aplicadas junto com o diff, via SearchAndReplace.
+      syncReplacements: [],
+      // Mudanças fora do escopo que nem a substituição conseguiu cobrir.
+      syncSkipped: 0,
+      // 'full' = plugin enumera corpo + tabela; 'body-only' = plugin antigo.
+      syncMode: 'full',
+      // Lista só do corpo, para reconhecer o plugin antigo no connect.
+      syncBody: null
     };
     this.sessions.set(session.id, session);
     return this.view(session);
@@ -211,12 +223,13 @@ export class SessionStore {
   // Recebe o estado desejado (normalmente vindo de um .docx editado pelo
   // Matuta) e transforma em operações contra o último texto conhecido. Só use
   // quando a edição já foi aceita: o alvo vai para o editor na hora.
-  sync(id, { paragraphs, source = 'client' } = {}) {
+  // `replacements` cobre o texto que o editor não expõe como parágrafo.
+  sync(id, { paragraphs, body = null, source = 'client', replacements = [], skipped = 0, mode = 'full' } = {}) {
     assertParagraphs(paragraphs);
     const session = this.getOrThrow(id);
     const now = this.now();
 
-    this.setSyncTarget(session, paragraphs, now, { source, approved: true });
+    this.setSyncTarget(session, paragraphs, now, { source, approved: true, replacements, skipped, mode, body });
 
     const edit = session.paragraphs ? this.queueSyncEdit(session, now, 0) : null;
     this.refreshStatus(session, now);
@@ -227,12 +240,12 @@ export class SessionStore {
   // Guarda o estado desejado como proposta. Nada é enfileirado nem entregue ao
   // editor enquanto o cliente não chamar `commit` — é o caminho para edições
   // que ainda estão em rascunho e podem ser descartadas.
-  propose(id, { paragraphs, source = 'client' } = {}) {
+  propose(id, { paragraphs, body = null, source = 'client', replacements = [], skipped = 0, mode = 'full' } = {}) {
     assertParagraphs(paragraphs);
     const session = this.getOrThrow(id);
     const now = this.now();
 
-    this.setSyncTarget(session, paragraphs, now, { source, approved: false });
+    this.setSyncTarget(session, paragraphs, now, { source, approved: false, replacements, skipped, mode, body });
     this.refreshStatus(session, now);
 
     const changed = Boolean(session.syncTarget);
@@ -241,7 +254,18 @@ export class SessionStore {
       queued: false,
       changed,
       reason: changed ? 'staged' : 'no-changes',
+      fallback: this.fallbackInfo(session),
       edit: null
+    };
+  }
+
+  // O que vai por fora dos parágrafos: substituições na fila e mudanças que
+  // nem a substituição consegue representar.
+  fallbackInfo(session) {
+    return {
+      replacements: session.syncReplacements.length,
+      skipped: session.syncSkipped,
+      mode: session.syncMode
     };
   }
 
@@ -299,14 +323,20 @@ export class SessionStore {
     return this.discard(id);
   }
 
-  setSyncTarget(session, paragraphs, now, { source, approved }) {
+  setSyncTarget(session, paragraphs, now, { source, approved, replacements = [], skipped = 0, mode = 'full', body = null }) {
     // Um documento vazio no ONLYOFFICE ainda tem um parágrafo vazio. Sem isso
     // o alvo `[]` nunca bateria com o texto real (`[""]`) e ficaria tentando.
     session.syncTarget = normalizeParagraphs(paragraphs.length ? paragraphs : ['']);
+    // Alternativa só de corpo, caso o plugin que conectar seja antigo.
+    const bodyList = Array.isArray(body) ? body : paragraphs;
+    session.syncBody = normalizeParagraphs(bodyList.length ? bodyList : ['']);
     session.syncAt = now;
     session.syncSource = String(source || 'client');
     session.syncAttempts = 0;
     session.syncApproved = Boolean(approved);
+    session.syncReplacements = normalizeReplacements(replacements);
+    session.syncSkipped = Math.max(0, Number(skipped) || 0);
+    session.syncMode = mode === 'body-only' ? 'body-only' : 'full';
     session.updatedAt = now;
 
     // Um alvo mais novo substitui sincronizações que ainda não foram
@@ -330,6 +360,9 @@ export class SessionStore {
       queued: Boolean(edit),
       changed: Boolean(session.syncTarget),
       reason,
+      // O que vai por fora dos parágrafos: quantas substituições seguem na
+      // fila e quantas mudanças ficaram impossíveis de representar.
+      fallback: this.fallbackInfo(session),
       edit: edit ? this.publicEdit(edit) : null
     };
   }
@@ -400,6 +433,11 @@ export class SessionStore {
 
     let retried = false;
     if (edit.kind === 'sync' && (ok || payload?.code === 'CONFLICT')) {
+      if (ok) {
+        // As substituições foram entregues junto com esta edição; não repita no
+        // próximo recálculo (o documento aberto não tem como confirmá-las).
+        session.syncReplacements = [];
+      }
       if (ok && !(payload && isParagraphArray(payload.paragraphs))) {
         // Aplicou, mas não reportou o texto final. Sem ele não há como
         // recalcular; se o alvo é o mesmo, considera a sincronização feita.
@@ -424,7 +462,21 @@ export class SessionStore {
     // Proposta ainda não aceita: o editor não pode receber nada.
     if (session.syncApproved === false) return false;
 
-    if (sameParagraphs(session.paragraphs, session.syncTarget)) {
+    // O plugin conectou e a contagem casa com a lista só do corpo, não com a
+    // que inclui tabelas: é um plugin antigo. Usa a lista que ele entende.
+    if (
+      Array.isArray(session.syncBody) &&
+      session.syncMode === 'full' &&
+      session.paragraphs.length === session.syncBody.length &&
+      session.paragraphs.length !== session.syncTarget.length
+    ) {
+      session.syncTarget = session.syncBody.slice();
+      session.syncMode = 'body-only';
+    }
+
+    // Só é "nada a fazer" quando o texto bate e não há substituição pendente:
+    // as substituições vivem fora da lista de parágrafos.
+    if (!session.syncReplacements.length && sameParagraphs(session.paragraphs, session.syncTarget)) {
       this.clearSync(session);
       return false;
     }
@@ -452,6 +504,9 @@ export class SessionStore {
     if (session.queue.some((edit) => edit.kind === 'sync')) return null;
 
     const operations = diffParagraphs(session.paragraphs, session.syncTarget);
+    // Depois do diff por índice, as substituições alcançam o que não está na
+    // lista do editor (caixa de texto/forma).
+    if (session.syncReplacements.length) operations.push(...session.syncReplacements);
     if (!operations.length) {
       this.clearSync(session);
       return null;
@@ -509,6 +564,10 @@ export class SessionStore {
     session.syncSource = null;
     session.syncAttempts = 0;
     session.syncApproved = true;
+    session.syncReplacements = [];
+    session.syncSkipped = 0;
+    session.syncMode = 'full';
+    session.syncBody = null;
   }
 
   refreshStatus(session, now) {

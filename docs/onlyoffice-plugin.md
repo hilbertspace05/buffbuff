@@ -133,9 +133,11 @@ Asc.plugin.callCommand(core.officeApplyCommand, false, true, callback);
   ponte atualizar a base.
 
 Os parágrafos são enumerados com `ApiDocument.GetElementsCount()` +
-`ApiDocument.GetElement(i)` e filtrados por `GetClassType() === "paragraph"`.
-Essa é a mesma definição usada pelo leitor de `.docx` da ponte (parágrafos
-filhos diretos de `<w:body>`), então os índices batem.
+`ApiDocument.GetElement(i)` e, para cada tabela, `GetRowsCount()/GetRow()` +
+`GetCellsCount()/GetCell()` + `ApiTableCell.GetContent()` (recursivo, para
+tabela aninhada). O leitor de `.docx` da ponte percorre a mesma ordem —
+parágrafos filhos de `<w:body>` e de `<w:tc>` —, então os índices batem. Caixa
+de texto/forma e conteúdo controlado ficam de fora dos dois lados.
 
 O texto é lido com `GetText({ NewLineSeparator: '\n', Numbering: false })`.
 O `Numbering` vem **ligado** por padrão e faria o editor devolver `"1.\t"` ou

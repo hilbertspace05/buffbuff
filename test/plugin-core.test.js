@@ -154,16 +154,85 @@ test('append e replace continuam funcionando', () => {
   assert.equal(office.doc.replaceCalls.length, 1);
 });
 
-test('ignora elementos que não são parágrafo ao indexar', () => {
+test('parágrafos de tabela entram no índice na posição da tabela', () => {
   const office = createOffice(['a', 'b']);
   appendTable(office.doc, ['célula']);
 
+  // O elemento tabela não ocupa índice; o parágrafo de dentro dela, sim.
   const result = apply(office, {
-    operations: [{ op: 'setParagraph', index: 1, expect: 'b', text: 'B' }]
+    operations: [{ op: 'setParagraph', index: 2, expect: 'célula', text: 'CÉLULA' }]
   });
 
   assert.equal(result.ok, true);
-  assert.deepEqual(docTexts(office), ['a', 'B']);
+  assert.deepEqual(docTexts(office), ['a', 'b', 'CÉLULA']);
+});
+
+test('tabela no meio desloca os índices dos parágrafos seguintes', () => {
+  const office = createOffice();
+  office.doc.Push(office.Api.CreateParagraph().SetText('a'));
+  appendTable(office.doc, ['meio']);
+  office.doc.Push(office.Api.CreateParagraph().SetText('b'));
+
+  const core = loadCore(office).BuffbuffCore;
+  assert.deepEqual([...core.officeReadCommand().paragraphs], ['a', 'meio', 'b']);
+
+  const result = apply(office, {
+    operations: [{ op: 'setParagraph', index: 2, expect: 'b', text: 'B' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'meio', 'B']);
+});
+
+test('insere e remove parágrafo dentro de célula de tabela', () => {
+  const office = createOffice(['a']);
+  appendTable(office.doc, [['x', 'y']]);
+
+  const result = apply(office, {
+    operations: [
+      { op: 'insertParagraph', index: 2, text: 'novo' },
+      { op: 'deleteParagraph', index: 1, expect: 'x' }
+    ]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'novo', 'y']);
+});
+
+test('insere no fim quando o último parágrafo está numa tabela', () => {
+  const office = createOffice(['a']);
+  appendTable(office.doc, [['x']]);
+
+  const result = apply(office, {
+    operations: [{ op: 'insertParagraph', index: 2, text: 'fim da célula' }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['a', 'x', 'fim da célula']);
+});
+
+test('replace alcança texto dentro de tabela', () => {
+  const office = createOffice(['fora']);
+  appendTable(office.doc, [['Placas completa']]);
+
+  const result = apply(office, {
+    operations: [{ op: 'replace', find: 'Placas completa', replace: 'Placas completas', matchCase: true }]
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(docTexts(office), ['fora', 'Placas completas']);
+});
+
+test('officeReadCommand inclui parágrafos de tabela na ordem do documento', () => {
+  const office = createOffice(['antes']);
+  appendTable(office.doc, [['c1', 'c2']]);
+  office.doc.Push(office.Api.CreateParagraph().SetText('depois'));
+
+  const core = loadCore(office).BuffbuffCore;
+  const result = core.officeReadCommand();
+
+  assert.equal(result.ok, true);
+  assert.deepEqual([...result.paragraphs], ['antes', 'c1', 'c2', 'depois']);
 });
 
 test('officeReadCommand devolve o texto com quebras normalizadas', () => {

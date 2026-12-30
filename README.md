@@ -242,16 +242,16 @@ confere antes de aplicar e aborta com `CONFLICT` se o texto não bater.
 
 ## Limitações conhecidas
 
-- **Formatação inline:** ao trocar o texto de um parágrafo, o plugin usa
-  `ApiParagraph.SetText`. Um parágrafo alterado perde negrito/itálico que
+- **Só formatação no parágrafo:** ao trocar o texto de um parágrafo, o plugin
+  usa `ApiParagraph.SetText`. Um parágrafo alterado perde negrito/itálico que
   estivesse no meio dos runs; parágrafos não alterados ficam intactos. O
   próximo passo é um diff por run, não só por parágrafo.
-- **Só parágrafos de corpo:** tabelas, cabeçalhos, rodapés e notas não entram
-  no sync. O leitor do `.docx` e o plugin usam a mesma definição (parágrafos
-  filhos diretos de `<w:body>` / `GetElement(i)` com `GetClassType() ===
-  "paragraph"`).
-- **Caixas de texto/formas:** o texto dentro de desenhos é ignorado dos dois
-  lados para não desalinhar os índices.
+- **Tabelas entram, caixas não:** parágrafos de corpo e de célula de tabela
+  viajam pelo diff normal (o leitor do `.docx` e o plugin percorrem a mesma
+  ordem: corpo e, em cada tabela, linhas → células → conteúdo). Cabeçalho,
+  rodapé e nota ficam fora; caixa de texto/forma não entra na lista de
+  parágrafos e só muda pelo plano B (`SearchAndReplace`), quando o texto antigo
+  aparece uma única vez no documento.
 - **O editor é a fonte da verdade** depois de aplicar. Se o usuário editar o
   documento e o Matuta sincronizar em seguida, o texto do Matuta vence os
   trechos que ele manda (o conflito é recalculado, mas a intenção é essa).

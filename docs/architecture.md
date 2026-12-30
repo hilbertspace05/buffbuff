@@ -167,5 +167,6 @@ Assim o sync não aplica índices velhos nem duplica parágrafos.
 - Sem autenticação: qualquer processo local pode usar a API.
 - Sem CORS restrito.
 - Diff por parágrafo: um parágrafo alterado perde formatação inline (runs).
-- Só parágrafos de corpo: tabelas/cabeçalhos/rodapés ficam fora.
+- Cabeçalho, rodapé e nota ficam fora do sync; caixa de texto/forma só muda
+  pelo plano B por substituição (`SearchAndReplace`).
 - O casamento sessão ↔ documento é manual.

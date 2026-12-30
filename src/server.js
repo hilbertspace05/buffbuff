@@ -168,7 +168,13 @@ export function createServer({ store = new SessionStore(), version = VERSION } =
           return sendJson(
             res,
             202,
-            store.sync(id, { paragraphs, source: body.source || 'client' })
+            store.sync(id, {
+              paragraphs,
+              source: body.source || 'client',
+              replacements: body.replacements,
+              skipped: body.skipped,
+              mode: body.mode
+            })
           );
         }
 
@@ -181,7 +187,13 @@ export function createServer({ store = new SessionStore(), version = VERSION } =
           return sendJson(
             res,
             202,
-            store.propose(id, { paragraphs, source: body.source || 'client' })
+            store.propose(id, {
+              paragraphs,
+              source: body.source || 'client',
+              replacements: body.replacements,
+              skipped: body.skipped,
+              mode: body.mode
+            })
           );
         }
 

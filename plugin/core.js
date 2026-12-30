@@ -12,7 +12,10 @@
 (function (root) {
   'use strict';
 
-  // Lê os parágrafos de nível de corpo do documento.
+  // Lê os parágrafos que o editor expõe como texto de documento: os de nível
+  // de corpo e os de célula de tabela, na mesma ordem em que o leitor de .docx
+  // da ponte os encontra (corpo na ordem dos elementos; tabela expandida em
+  // linhas → células → conteúdo, incluindo tabelas aninhadas).
   function officeReadCommand() {
     // Tem que ficar DENTRO da função: o callCommand serializa só este corpo e
     // executa no contexto do editor, onde funções do plugin não existem.
@@ -25,26 +28,42 @@
     try {
       var doc = Api.GetDocument();
       var paragraphs = [];
-      var count = doc.GetElementsCount();
-      for (var index = 0; index < count; index += 1) {
-        var element = doc.GetElement(index);
-        if (
-          element &&
-          typeof element.GetClassType === 'function' &&
-          element.GetClassType() === 'paragraph'
-        ) {
-          // `Numbering` vem ligado por padrão e faz o GetText prefixar "1.\t"
-          // ou "•\t" nos parágrafos de lista. O .docx guarda a numeração fora
-          // do texto (`w:numPr`), então o leitor da ponte não vê esse prefixo.
-          // Sem desligar aqui, todo parágrafo numerado entra no diff como se
-          // tivesse mudado.
-          paragraphs.push(
-            cleanParagraphText(
-              element.GetText({ NewLineSeparator: '\n', Numbering: false })
-            )
-          );
+
+      function walk(container) {
+        var count = container.GetElementsCount();
+        for (var position = 0; position < count; position += 1) {
+          var element = container.GetElement(position);
+          var type =
+            element && typeof element.GetClassType === 'function'
+              ? element.GetClassType()
+              : '';
+          if (type === 'paragraph') {
+            // `Numbering` vem ligado por padrão e faz o GetText prefixar "1.\t"
+            // ou "•\t" nos parágrafos de lista. O .docx guarda a numeração fora
+            // do texto (`w:numPr`), então o leitor da ponte não vê esse prefixo.
+            // Sem desligar aqui, todo parágrafo numerado entra no diff como se
+            // tivesse mudado.
+            paragraphs.push(
+              cleanParagraphText(
+                element.GetText({ NewLineSeparator: '\n', Numbering: false })
+              )
+            );
+            continue;
+          }
+          if (type === 'table') {
+            var rows = element.GetRowsCount();
+            for (var rowIndex = 0; rowIndex < rows; rowIndex += 1) {
+              var row = element.GetRow(rowIndex);
+              var cells = row.GetCellsCount();
+              for (var cellIndex = 0; cellIndex < cells; cellIndex += 1) {
+                walk(row.GetCell(cellIndex).GetContent());
+              }
+            }
+          }
         }
       }
+
+      walk(doc);
       return { ok: true, paragraphs: paragraphs };
     } catch (error) {
       return {
@@ -92,29 +111,47 @@
       return result;
     }
 
+    // Cada entrada guarda o parágrafo e onde ele vive (documento ou conteúdo de
+    // célula), para inserir/remover também dentro de tabela.
     function collect() {
-      var elements = [];
-      var count = doc.GetElementsCount();
-      for (var index = 0; index < count; index += 1) {
-        var element = doc.GetElement(index);
-        if (
-          element &&
-          typeof element.GetClassType === 'function' &&
-          element.GetClassType() === 'paragraph'
-        ) {
-          elements.push(element);
+      var entries = [];
+
+      function walk(container) {
+        var count = container.GetElementsCount();
+        for (var position = 0; position < count; position += 1) {
+          var element = container.GetElement(position);
+          var type =
+            element && typeof element.GetClassType === 'function'
+              ? element.GetClassType()
+              : '';
+          if (type === 'paragraph') {
+            entries.push({ element: element, container: container, position: position });
+            continue;
+          }
+          if (type === 'table') {
+            var rows = element.GetRowsCount();
+            for (var rowIndex = 0; rowIndex < rows; rowIndex += 1) {
+              var row = element.GetRow(rowIndex);
+              var cells = row.GetCellsCount();
+              for (var cellIndex = 0; cellIndex < cells; cellIndex += 1) {
+                walk(row.GetCell(cellIndex).GetContent());
+              }
+            }
+          }
         }
       }
-      return elements;
+
+      walk(doc);
+      return entries;
     }
 
-    function readTexts(elements) {
+    function readTexts(entries) {
       var texts = [];
-      for (var index = 0; index < elements.length; index += 1) {
+      for (var index = 0; index < entries.length; index += 1) {
         // Mesma regra da leitura: sem o número/marcador automático, que não
         // existe no texto do .docx.
         var text = String(
-          elements[index].GetText({ NewLineSeparator: '\n', Numbering: false }) || ''
+          entries[index].element.GetText({ NewLineSeparator: '\n', Numbering: false }) || ''
         );
         text = text.replace(/\r\n?/g, '\n');
         // Separador do parágrafo devolvido pelo GetText; o alvo não o tem.
@@ -135,14 +172,24 @@
       return result;
     }
 
+    // Um parágrafo novo entra antes do âncora, e todo mundo que estava na mesma
+    // lista a partir dali anda uma casa.
+    function shiftAfter(entries, container, position) {
+      for (var index = 0; index < entries.length; index += 1) {
+        if (entries[index].container === container && entries[index].position >= position) {
+          entries[index].position += 1;
+        }
+      }
+    }
+
     var edit = Asc.scope && Asc.scope.buffbuffEdit ? Asc.scope.buffbuffEdit : null;
     if (!edit || !Array.isArray(edit.operations)) {
       return finish('BAD_EDIT', 'A edição não tem operações.');
     }
     var operations = edit.operations;
 
-    var elements = collect();
-    var texts = readTexts(elements);
+    var entries = collect();
+    var texts = readTexts(entries);
 
     // A ponte calculou os índices com uma quantidade de parágrafos. Se o
     // documento ganhou/perdeu parágrafos desde então, os índices não valem.
@@ -220,40 +267,62 @@
         var current = operations[index];
 
         if (current.op === 'setParagraph') {
-          elements[current.index].SetText(editorText(current.text));
+          entries[current.index].element.SetText(editorText(current.text));
         } else if (current.op === 'insertParagraph') {
-          if (current.index >= elements.length) {
-            var created = Api.CreateParagraph();
-            var createdText = editorText(current.text);
-            if (createdText) created.AddText(createdText);
-            doc.Push(created);
-            elements.push(created);
-          } else {
-            var anchor = elements[current.index];
+          var text = editorText(current.text);
+          if (current.index < entries.length) {
+            var anchor = entries[current.index];
             // Copiar o parágrafo âncora preserva estilo, recuo e numeração.
-            var copy = anchor.Copy();
-            copy.SetText(editorText(current.text));
-            var position = doc.GetElementIndex(anchor);
-            if (typeof position !== 'number' || position < 0) {
-              throw new Error('Não foi possível localizar o parágrafo âncora.');
-            }
-            doc.AddElement(position, copy);
-            elements.splice(current.index, 0, copy);
+            var copy = anchor.element.Copy();
+            copy.SetText(text);
+            anchor.container.AddElement(anchor.position, copy);
+            shiftAfter(entries, anchor.container, anchor.position);
+            entries.splice(current.index, 0, {
+              element: copy,
+              container: anchor.container,
+              position: anchor.position
+            });
+          } else if (entries.length) {
+            // Fim da lista: entra depois do último parágrafo, na mesma célula
+            // se ele estiver numa tabela.
+            var last = entries[entries.length - 1];
+            var appended = last.element.Copy();
+            appended.SetText(text);
+            last.container.AddElement(last.position + 1, appended);
+            entries.push({
+              element: appended,
+              container: last.container,
+              position: last.position + 1
+            });
+          } else {
+            var created = Api.CreateParagraph();
+            if (text) created.AddText(text);
+            doc.Push(created);
+            entries.push({ element: created, container: doc, position: doc.GetElementsCount() - 1 });
           }
         } else if (current.op === 'deleteParagraph') {
-          if (elements.length <= 1) {
+          if (entries.length <= 1) {
             // O ONLYOFFICE sempre mantém pelo menos um parágrafo.
-            if (elements[0]) elements[0].SetText('');
+            if (entries[0]) entries[0].element.SetText('');
           } else {
-            elements[current.index].Delete();
-            elements.splice(current.index, 1);
+            var target = entries[current.index];
+            target.element.Delete();
+            entries.splice(current.index, 1);
+            for (var rest = 0; rest < entries.length; rest += 1) {
+              if (
+                entries[rest].container === target.container &&
+                entries[rest].position > target.position
+              ) {
+                entries[rest].position -= 1;
+              }
+            }
           }
         } else if (current.op === 'append' || current.op === 'insert') {
           var paragraph = Api.CreateParagraph();
-          var text = editorText(current.text);
-          if (text) paragraph.AddText(text);
+          var appendedText = editorText(current.text);
+          if (appendedText) paragraph.AddText(appendedText);
           doc.Push(paragraph);
-          elements.push(paragraph);
+          entries.push({ element: paragraph, container: doc, position: doc.GetElementsCount() - 1 });
         } else if (current.op === 'replace') {
           doc.SearchAndReplace({
             searchString: String(current.find == null ? '' : current.find),
